@@ -451,15 +451,103 @@ impl Shelf {
                 SHELF_VERSION
             )));
         }
-        if let Ok(t) = toml::from_str::<toml::Table>(text)
-            && OLD_TABLES.iter().any(|k| t.contains_key(*k))
+        if let Ok(table) = toml::from_str::<toml::Table>(text)
+            && OLD_TABLES.iter().any(|k| table.contains_key(*k))
         {
-            return Err(ShelfError::Io(format!(
-                "{} is in the old shelf layout (libraries pinned under shelf/pins/): `otc doctor --fix` moves it to this olang's",
-                path.display()
-            )));
+            return Ok(Self::from_old_layout(path, &table));
         }
         toml::from_str(text).map_err(|e| ShelfError::Parse(e.to_string()))
+    }
+
+    /// A shelf in olang 1.0's layout (format 1: `libraries` naming
+    /// folders, `revs` and `repos` for the pinned ones, snapshots under
+    /// `shelf/pins/<name>-<commit>`), read as this format without moving
+    /// anything: a pinned library is a copy whose folder is its snapshot
+    /// and whose commit is the name's default, every other snapshot under
+    /// `pins/` a copy a lock can still name, the rest local folders. The
+    /// file stays as 1.0 wrote it, so 1.0 keeps reading it; it becomes
+    /// format 2 only when this olang changes the shelf, and `otc doctor
+    /// --fix` moves the snapshots to `shelf/<name>/<version>/`.
+    fn from_old_layout(path: &Path, table: &toml::Table) -> Shelf {
+        let home = path
+            .parent()
+            .map(|p| p.join("shelf"))
+            .unwrap_or_else(|| PathBuf::from("shelf"));
+        let strings = |key: &str| -> BTreeMap<String, String> {
+            table
+                .get(key)
+                .and_then(|v| v.as_table())
+                .map(|t| {
+                    t.iter()
+                        .filter_map(|(k, v)| v.as_str().map(|s| (k.clone(), s.to_string())))
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+        let folders = strings("libraries");
+        let pinned_commits = strings("revs");
+        let repositories = strings("repos");
+        // 1.0 wrote the snapshots' folders canonical (/private/var for /var)
+        let canonical_home = std::fs::canonicalize(&home).unwrap_or_else(|_| home.clone());
+        let snapshot_copy = |name: &str, folder: &Path, commit: &str| -> Option<ShelfCopy> {
+            let dir = folder
+                .strip_prefix(&home)
+                .or_else(|_| folder.strip_prefix(&canonical_home))
+                .ok()?;
+            Some(ShelfCopy {
+                version: folder_version(folder).unwrap_or_else(|| "0.0.0".to_string()),
+                source: "folder".to_string(),
+                from: repositories.get(name).cloned(),
+                reference: Some(commit.to_string()),
+                commit: Some(commit.to_string()),
+                checksum: None,
+                dir: dir.to_string_lossy().into_owned(),
+                fetched: None,
+            })
+        };
+        let mut shelf = Shelf::default();
+        for (name, folder) in &folders {
+            let folder = PathBuf::from(folder);
+            let pinned = pinned_commits
+                .get(name)
+                .and_then(|commit| snapshot_copy(name, &folder, commit));
+            let library = match pinned {
+                Some(copy) => Library {
+                    local: None,
+                    default: copy.short_commit(),
+                    copies: vec![copy],
+                },
+                None => Library {
+                    local: Some(folder),
+                    ..Default::default()
+                },
+            };
+            shelf.libraries.insert(name.clone(), library);
+        }
+        // every other snapshot, which a project's lock may still pin
+        let snapshots = std::fs::read_dir(home.join("pins"))
+            .map(|entries| entries.flatten().map(|e| e.path()).collect::<Vec<_>>())
+            .unwrap_or_default();
+        for folder in snapshots {
+            let leaf = folder
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            let Some((name, short_commit)) = leaf.rsplit_once('-') else {
+                continue;
+            };
+            if !Self::is_pin(name, short_commit) || !folder.is_dir() {
+                continue;
+            }
+            let library = shelf.libraries.entry(name.to_string()).or_default();
+            if library.by_commit(short_commit).is_some() {
+                continue;
+            }
+            if let Some(copy) = snapshot_copy(name, &folder, short_commit) {
+                library.copies.push(copy);
+            }
+        }
+        shelf
     }
 
     pub fn save(&self) -> Result<(), ShelfError> {
@@ -1148,9 +1236,6 @@ mod tests {
         let back: Shelf = toml::from_str(&text).unwrap();
         assert_eq!(back, shelf);
         assert!(Shelf::parse(Path::new("s"), "version = 1\n[libraries]\nx = \"/a\"\n").is_ok());
-        let old = "version = 1\n[libraries]\nx = \"/a\"\n[revs]\nx = \"abc1234\"\n";
-        let err = Shelf::parse(Path::new("s"), old).unwrap_err().to_string();
-        assert!(err.contains("otc doctor --fix"), "{err}");
     }
 
     /// One test rather than several: the shelf location comes from a
@@ -1224,6 +1309,58 @@ mod tests {
         assert_eq!(gone.len(), 1);
         assert!(!copy.path().exists(), "a removed copy's folder goes");
         assert!(lib.exists(), "a local folder is never deleted");
+
+        // olang 1.0's layout (OL-660): read as it is, the file untouched
+        let home = dir.join("shelf");
+        let write_snapshot = |leaf: &str, version: &str| {
+            let folder = home.join("pins").join(leaf);
+            std::fs::create_dir_all(&folder).unwrap();
+            std::fs::write(
+                folder.join("olang.toml"),
+                format!("[package]\nname = \"sdk\"\nversion = \"{version}\"\n"),
+            )
+            .unwrap();
+            std::fs::write(folder.join("index.ol"), "share fn v() = 1\n").unwrap();
+            std::fs::canonicalize(folder).unwrap()
+        };
+        let pinned = write_snapshot("sdk-4f2a91c03e1b", "0.3.0");
+        let older = write_snapshot("sdk-0badc0ffee12", "0.2.0");
+        let old_layout = format!(
+            "version = 1\n\n[libraries]\nsdk = \"{}\"\nmine = \"{}\"\n\n[revs]\nsdk = \"4f2a91c03e1b0000000000000000000000000000\"\n\n[repos]\nsdk = \"/code/sdk\"\n",
+            pinned.display(),
+            lib.display()
+        );
+        std::fs::write(dir.join("shelf.toml"), &old_layout).unwrap();
+        let old = Shelf::load().unwrap();
+        assert_eq!(
+            std::fs::canonicalize(old.resolve("sdk").unwrap()).unwrap(),
+            pinned
+        );
+        assert_eq!(
+            old.rev_of("sdk"),
+            Some("4f2a91c03e1b0000000000000000000000000000")
+        );
+        assert_eq!(old.repo_of("sdk"), Some(PathBuf::from("/code/sdk")));
+        assert_eq!(
+            std::fs::canonicalize(old.held_copy("sdk", "0badc0ffee12").unwrap()).unwrap(),
+            older,
+            "a lock's other snapshot under pins/"
+        );
+        assert_eq!(
+            old.library("mine").unwrap().local.as_deref(),
+            Some(lib.as_path())
+        );
+        assert!(Shelf::old_layout());
+        assert_eq!(
+            std::fs::read_to_string(dir.join("shelf.toml")).unwrap(),
+            old_layout
+        );
+        // changed, it is written as format 2 naming the same folders
+        old.save().unwrap();
+        let written = Shelf::load().unwrap();
+        assert_eq!(written.version, SHELF_VERSION);
+        assert_eq!(written.resolve("sdk"), old.resolve("sdk"));
+        assert!(written.held_copy("sdk", "0badc0ffee12").is_some());
 
         unsafe { std::env::remove_var("OLANG_SHELF") };
         let _ = std::fs::remove_dir_all(&dir);

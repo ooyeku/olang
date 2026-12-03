@@ -119,29 +119,13 @@ fn check_shelf(shelf: &Shelf, fix: bool) -> (usize, usize) {
 /// Move a shelf in the old layout (format 1: `revs`/`repos` tables,
 /// snapshots under `shelf/pins/<name>-<sha>`, starters materialized at
 /// `shelf/<name>/`) to this olang's (copies at `shelf/<name>/<version>/`).
-/// Returns the libraries moved.
+/// The shelf is read as `Shelf::load` reads either layout, so a format-2
+/// file an olang wrote over an unmoved home (copies still under `pins/`)
+/// moves the same way. Returns the libraries moved.
 pub(crate) fn migrate_shelf() -> Result<usize> {
-    use olang::pkg::shelf::folder_version;
-    let file = Shelf::file();
-    let text = std::fs::read_to_string(&file).unwrap_or_default();
-    let table: toml::Table = toml::from_str(&text).unwrap_or_default();
-    let get_map = |key: &str| -> Vec<(String, String)> {
-        table
-            .get(key)
-            .and_then(|v| v.as_table())
-            .map(|t| {
-                t.iter()
-                    .filter_map(|(k, v)| v.as_str().map(|s| (k.clone(), s.to_string())))
-                    .collect()
-            })
-            .unwrap_or_default()
-    };
-    let libraries = get_map("libraries");
-    let revs: std::collections::BTreeMap<String, String> = get_map("revs").into_iter().collect();
-    let repos: std::collections::BTreeMap<String, String> = get_map("repos").into_iter().collect();
-    // a v2 shelf with folders under the shelf's home (old starters) keeps its copies
-    let mut shelf = Shelf::load().unwrap_or_default();
+    let mut shelf = Shelf::load()?;
     let home = Shelf::home();
+    let canonical_home = std::fs::canonicalize(&home).unwrap_or_else(|_| home.clone());
     // everything old under the home moves aside first: copies are made
     // from there into the new places, which may be inside the old ones
     let aside = home.with_file_name(".shelf-migrating");
@@ -149,102 +133,91 @@ pub(crate) fn migrate_shelf() -> Result<usize> {
     if home.is_dir() {
         std::fs::rename(&home, &aside)?;
     }
-    let moved_path = |p: &Path| -> PathBuf {
-        match p.strip_prefix(&home) {
-            Ok(rest) => aside.join(rest),
-            Err(_) => p.to_path_buf(),
-        }
+    let moved_path = |p: &Path| -> Option<PathBuf> {
+        p.strip_prefix(&home)
+            .or_else(|_| p.strip_prefix(&canonical_home))
+            .ok()
+            .map(|rest| aside.join(rest))
     };
-    // the v2 copies already recorded move back as they were
-    for lib in shelf.libraries.values_mut() {
-        for c in &mut lib.copies {
-            let from = aside.join(&c.dir);
-            let to = c.path();
+    let mut moved = 0;
+    let names: Vec<String> = shelf.libraries.keys().cloned().collect();
+    for name in names {
+        let library = shelf.libraries.get_mut(&name).expect("listed");
+        // copies already in this layout go back first, so a snapshot
+        // re-placed after them never takes their folder
+        let (snapshots, copies): (Vec<ShelfCopy>, Vec<ShelfCopy>) =
+            std::mem::take(&mut library.copies)
+                .into_iter()
+                .partition(|copy| Path::new(&copy.dir).starts_with("pins"));
+        // old starters: folders the shelf made, registered as if local
+        let starter = library.local.as_deref().and_then(moved_path);
+        if starter.is_some() {
+            library.local = None;
+        }
+        let mut library_moved = false;
+        for copy in copies {
+            let from = aside.join(&copy.dir);
+            let to = copy.path();
             if from.is_dir() {
                 if let Some(parent) = to.parent() {
                     std::fs::create_dir_all(parent)?;
                 }
                 std::fs::rename(&from, &to)?;
             }
+            shelf
+                .libraries
+                .get_mut(&name)
+                .expect("listed")
+                .copies
+                .push(copy);
         }
-    }
-    let mut moved = 0;
-    let mut old: Vec<(String, PathBuf)> = libraries
-        .iter()
-        .map(|(n, p)| (n.clone(), PathBuf::from(p)))
-        .collect();
-    // v2 local folders that live under the old home are starters too
-    for (name, lib) in shelf.libraries.iter_mut() {
-        if let Some(l) = lib.local.clone()
-            && l.starts_with(&home)
+        for copy in snapshots {
+            let from = aside.join(&copy.dir);
+            if !from.is_dir() {
+                continue;
+            }
+            // a snapshot under pins/ becomes a copy, its default kept
+            let library = shelf.libraries.get_mut(&name).expect("listed");
+            let named_default = library.default.as_deref().is_some_and(|d| copy.answers(d));
+            let made = shelf.add_copy(
+                &name,
+                &from,
+                ShelfCopy {
+                    dir: String::new(),
+                    ..copy
+                },
+            )?;
+            if named_default {
+                shelf.libraries.get_mut(&name).expect("added").default = made.short_commit();
+            }
+            library_moved = true;
+        }
+        if let Some(src) = starter
+            && src.is_dir()
         {
-            lib.local = None;
-            old.push((name.clone(), l));
-        }
-    }
-    for (name, path) in old {
-        let src = moved_path(&path);
-        let rev = revs.get(&name).cloned();
-        if !path.starts_with(&home) {
-            // a local folder: referenced, as before
-            let lib = shelf.libraries.entry(name.clone()).or_default();
-            lib.local = Some(path.clone());
-            moved += 1;
-            continue;
-        }
-        if !src.is_dir() {
-            continue;
-        }
-        let copy = ShelfCopy {
-            version: folder_version(&src).unwrap_or_else(|| "0.0.0".to_string()),
-            source: if rev.is_some() {
-                "folder".to_string()
-            } else if olang::pkg::starter::get(&name).is_some() {
-                "starter".to_string()
-            } else {
-                "folder".to_string()
-            },
-            from: repos.get(&name).cloned(),
-            reference: rev.clone(),
-            commit: rev.clone(),
-            checksum: None,
-            dir: String::new(),
-            fetched: None,
-        };
-        let made = shelf.add_copy(&name, &src, copy)?;
-        if rev.is_some() {
-            shelf.libraries.get_mut(&name).expect("added").default = made.short_commit();
-        }
-        moved += 1;
-    }
-    // every other old snapshot, which a project's lock may still pin
-    if let Ok(pins) = std::fs::read_dir(aside.join("pins")) {
-        for e in pins.flatten() {
-            let leaf = e.file_name().to_string_lossy().into_owned();
-            let Some((name, short)) = leaf.rsplit_once('-') else {
-                continue;
-            };
-            if leaf.starts_with('.') || !short.bytes().all(|b| b.is_ascii_hexdigit()) {
-                continue;
-            }
-            if shelf
-                .library(name)
-                .and_then(|l| l.by_commit(short))
-                .is_some()
-            {
-                continue;
-            }
             let copy = ShelfCopy {
-                version: folder_version(&e.path()).unwrap_or_else(|| "0.0.0".to_string()),
-                source: "folder".to_string(),
-                from: repos.get(name).cloned(),
-                reference: Some(short.to_string()),
-                commit: Some(short.to_string()),
+                version: olang::pkg::shelf::folder_version(&src)
+                    .unwrap_or_else(|| "0.0.0".to_string()),
+                source: if olang::pkg::starter::get(&name).is_some() {
+                    "starter".to_string()
+                } else {
+                    "folder".to_string()
+                },
+                from: None,
+                reference: None,
+                commit: None,
                 checksum: None,
                 dir: String::new(),
                 fetched: None,
             };
-            shelf.add_copy(name, &e.path(), copy)?;
+            shelf.add_copy(&name, &src, copy)?;
+            library_moved = true;
+        }
+        let library = shelf.libraries.get(&name).expect("listed");
+        if library.local.is_none() && library.copies.is_empty() {
+            shelf.libraries.remove(&name);
+        } else if library_moved || library.local.is_some() {
+            moved += 1;
         }
     }
     shelf.save()?;
@@ -479,24 +452,24 @@ pub fn run(fix: bool) -> Result<()> {
     let (p, f) = migrate_toolchains(fix)?;
     problems += p;
     fixed += f;
-    if olang::pkg::shelf::Shelf::old_layout() {
-        if fix {
-            let moved = migrate_shelf()?;
-            println!(
-                "✓ moved the shelf to this olang's layout ({moved} librar{})",
-                if moved == 1 { "y" } else { "ies" }
-            );
-            fixed += 1;
-        } else {
-            println!(
-                "✗ the shelf is in the old layout (pins under shelf/pins/, starters in shelf/<name>/) — --fix moves it to shelf/<name>/<version>/"
-            );
-            problems += 1;
-        }
+    let old_shelf = olang::pkg::shelf::Shelf::old_layout();
+    if old_shelf && fix {
+        let moved = migrate_shelf()?;
+        println!(
+            "✓ moved the shelf to this olang's layout ({moved} librar{})",
+            if moved == 1 { "y" } else { "ies" }
+        );
+        fixed += 1;
+    } else if old_shelf {
+        // read as it is (OL-660): a home olang 1.0.x shares is not a problem
+        println!(
+            "note: the shelf is in the old layout (pins under shelf/pins/, starters in shelf/<name>/), which this olang reads as it is; --fix moves it to shelf/<name>/<version>/ (olang 1.0.x reads only the old layout)"
+        );
     }
 
-    // ── shelf integrity ─────────────────────────────────────────────
+    // ── shelf integrity (of this olang's layout: the old one's folders are no copies) ──
     match olang::pkg::shelf::Shelf::load() {
+        Ok(_) if old_shelf && !fix => {}
         Ok(shelf) => {
             let (p, f) = check_shelf(&shelf, fix);
             problems += p;

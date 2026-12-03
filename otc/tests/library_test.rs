@@ -138,9 +138,14 @@ fn doctor_fix_moves_the_old_layout_and_locks_keep_working() {
     )
     .unwrap();
 
-    // refused, naming the fix
-    let out = m.fails(&m.dir, &["shelf", "list"]);
-    assert!(out.contains("next: otc doctor --fix"), "{out}");
+    // read as it is (OL-660): the file stays as 1.0 wrote it
+    let before = std::fs::read_to_string(home.join("shelf.toml")).unwrap();
+    let out = m.ok(&m.dir, &["shelf", "list"]);
+    assert!(out.contains("sdk  gives 0.3.0 (default)"), "{out}");
+    assert_eq!(
+        std::fs::read_to_string(home.join("shelf.toml")).unwrap(),
+        before
+    );
     let out = m.ok(&m.dir, &["doctor"]);
     assert!(
         out.contains("old layout") && out.contains("old-style link"),
