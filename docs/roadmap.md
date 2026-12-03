@@ -51,7 +51,6 @@ release and the date stays.
 
 | Release | Planned | What it is for |
 |---|---|---|
-| 1.1.1 | 1 December 2026 | One olang home for 1.0 and 1.1: 1.1 reads the shelf's old layout, or moves it on first use (OL-660, shipped unfixed in 1.1.0) |
 | 1.1.2 | 1 January 2027 | `olang check` passing code that then fails to load, rename in the language server, tight integer loops back to their earlier times, a struct pattern that ignores its type name |
 | 1.1.3 | 1 February 2027 | Cancellation and timing; `olang test` over many files |
 | 1.1.4 | 1 March 2027 | Copies and slow paths on the compiled tiers |

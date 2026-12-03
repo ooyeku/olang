@@ -711,15 +711,19 @@ manage it:
 - **`otc use`** and **`otc update`** install releases. See the next
   section.
 
-**From an older layout.** A home written by an olang before 1.0 kept
-shelf snapshots in `shelf/pins/<name>-<sha>/`, starters in
-`shelf/<name>/`, and linked builds as toolchain folders holding a
-symlink. `otc doctor` reports it and `otc doctor --fix` moves it: each
-snapshot and starter becomes a copy `shelf/<name>/<version>/`, the
-shelf file becomes format 2, and each linked folder becomes a linked
-build named by its checkout's branch. Locks that pinned a snapshot keep
-working: its commit is found among the copies. Until then a shelf in the
-old layout is refused, naming `otc doctor --fix`.
+**From an older layout.** A home written by olang 1.0.x keeps shelf
+snapshots in `shelf/pins/<name>-<sha>/`, starters in `shelf/<name>/`,
+and linked builds as toolchain folders holding a symlink. 1.1 reads that
+shelf as it is, so one home serves 1.0.x and 1.1: a pinned library gives
+its snapshot, and a lock's commit is found among the snapshots. The file
+stays in 1.0's format until 1.1 changes the shelf (`otc shelf add`, or a
+copy fetched for a lock); from then on it is format 2, which 1.0.x does
+not read. `otc doctor` reports the old layout and `otc doctor --fix`
+moves it: each snapshot and starter becomes a copy
+`shelf/<name>/<version>/`, the shelf file becomes format 2, and each
+linked folder becomes a linked build named by its checkout's branch.
+Locks that pinned a snapshot keep working: its commit is found among
+the copies.
 
 ## Updating and toolchains
 
