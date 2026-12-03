@@ -173,13 +173,13 @@ from the shelf.
 - **A loaded program is smaller** (OL-607). A scope map's node keeps
   only the entries present, where it kept a slot for each of 32, and a
   compile-cache pack is mapped from its file instead of read onto the
-  heap. Loading OlangStudio's window module holds 42 MB of program,
-  where 1.0.3 holds 71 MB with its compile cache off and 125 to 138 MB
-  with it on.
+  heap. Loading a large desktop app's window module holds 42 MB of
+  program, where 1.0.3 holds 71 MB with its compile cache off and 125
+  to 138 MB with it on.
 - **A task shares the module tables until it changes one** (OL-510).
   A spawned task or an http worker copied the module cache and the
-  imported names when it started. An idle task that loaded Shuttle
-  holds 69 KB where it held 200 KB.
+  imported names when it started. An idle task that loaded a web
+  framework holds 69 KB where it held 200 KB.
 - **http: the next connection goes to the worker that went idle last**
   (OL-172), so one request at a time keeps one worker's code warm and
   the others are not each compiled. Eight workers serving 300 requests

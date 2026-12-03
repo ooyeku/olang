@@ -450,7 +450,7 @@ command suggests the nearest real one, and `:help <module>` opens any module —
 
 olang includes a language server that provides diagnostics, completions,
 hover information, go-to-definition, and formatting over the Language Server
-Protocol. Extensions are available for Visual Studio Code and Zed, and the
+Protocol. Extensions are available for VS Code and Zed, and the
 server works with any LSP-capable editor. See [Editor support](editors.md)
 for setup.
 

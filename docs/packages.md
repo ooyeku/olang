@@ -396,8 +396,6 @@ person go to stderr), always `#{ format: 1, kind, … }`:
 | any change | `change` | `command`, `dry_run`, `changes` (each `#{ action, what, detail }`), `now` (what is in use after) |
 | any failure | `error` | `command`, `error`, `next` (exit code 1) |
 
-OlangStudio's Packages page reads these shapes.
-
 ## The library shelf
 
 Most of us end up with a few bits of code we reuse everywhere: a date
