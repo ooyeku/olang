@@ -228,6 +228,6 @@ for.
 | `[olang]` Field shorthand in record literals, `{ holes }` for `{ holes: holes }` | patterns and parameters take it already; a literal refuses it (OL-592). From [Writing idiomatic olang](idioms.md) | 1.2.0 |
 | `[olang]` An update form for nested record fields, and enum cases with named fields | `{ ...m, view: { ...m.view, top: 0 } }` is today's nested update; a case with more than a few fields falls back to a record (OL-307, OL-313) | 2.0.0; named enum fields 1.3.0 |
 | `[olang]` String-prefix patterns in `match`, a placeholder in pipes, slices, `+=` | dispatch on a tag's prefix is a guard on every arm today (OL-292, OL-310, OL-309, OL-311) | slices and `+=` 1.2.0; patterns 1.4.0; the placeholder after 2.0 |
-| `[olang]` Module aliases, and a warning when two `use m {}` namespaces collide | `use m as x` is refused; `core.search` and `face.search` bind one `search`, the later winning, with no warning (OL-312, OL-590) | the warning 1.1.2; aliases 1.3.0 |
+| `[olang]` Module aliases | `use m as x` is refused, so `core.search` and `face.search` cannot both be reached by namespace in one file (OL-312; `olang check` warns at the collision since 1.1.2, OL-590) | 1.3.0 |
 | `[tooling]` `olang fix records`, and an `olang fmt` that re-wraps at a width | olang's `tools/idioms/fix.ol` does the records rewrite today; fmt does not re-wrap (OL-588, OL-589) | 1.2.0 |
 

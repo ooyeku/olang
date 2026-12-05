@@ -1013,6 +1013,8 @@ the later binding wins silently for every importer; alias one of them \
     let bare = |path: &[String]| path.last().cloned().unwrap_or_default();
     // Explicit imports seen so far: bound name -> declaration line.
     let mut explicit: Vec<(String, u32)> = Vec::new();
+    // Each `use`'s namespace (its path's last name): the path and line.
+    let mut namespaces: Vec<(String, String, u32)> = Vec::new();
     for stmt in &program.statements {
         let (line, column) = match stmt {
             Statement::Located { line, column, .. } => (*line, *column),
@@ -1050,6 +1052,22 @@ the later binding wins silently for every importer; alias one of them \
             continue;
         };
         let module = u.path.join(".");
+        // two modules of one last name bind one namespace, the later
+        // winning, with nothing said (OL-590)
+        if let Some(last) = u.path.last() {
+            match namespaces.iter().find(|(n, _, _)| n == last) {
+                Some((_, first, first_line)) if *first != module => warn(
+                    format!(
+                        "`use {module}` binds the namespace '{last}', which `use {first}` on line \
+{first_line} bound: '{last}' is {module} from here on, and `{last}.…` no longer reads \
+{first} — import what you need from one of them by name (`use {module} {{ name }}`)"
+                    ),
+                    true,
+                ),
+                Some(_) => {}
+                None => namespaces.push((last.clone(), module.clone(), line)),
+            }
+        }
         let is_wildcard = u
             .items
             .iter()
@@ -6183,6 +6201,23 @@ mod tests {
 
     fn check(src: &str) -> Vec<CheckDiagnostic> {
         check_program(&Parser::new().parse(src).expect("parses"))
+    }
+
+    #[test]
+    fn two_uses_that_bind_one_namespace_are_said() {
+        // OL-590: `use core.search {}` then `use face.search {}` bound one
+        // `search`, the later winning, with nothing said
+        let said = |src: &str| -> Vec<String> {
+            use_shadow_warnings(&Parser::new().parse(src).expect("parses"), None)
+                .into_iter()
+                .filter(|d| d.message.contains("binds the namespace"))
+                .map(|d| d.message)
+                .collect()
+        };
+        let d = said("use core.search {}\nuse face.search { g }\n");
+        assert_eq!(d.len(), 1, "{d:?}");
+        assert!(d[0].contains("`use core.search` on line 1"), "{d:?}");
+        assert!(said("use core.search {}\nuse core.search { f }\nuse face.find {}\n").is_empty());
     }
 
     #[test]
