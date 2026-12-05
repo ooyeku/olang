@@ -607,6 +607,22 @@ unwrap(meta.rename(src, #{ "helper": "h2" }))
     );
 }
 
+#[test]
+fn meta_rename_keeps_a_pattern_shorthand_s_field() {
+    // `{ x }` binds `x` from the field `x`: renamed to `{ y }` it read a
+    // field the value does not have (1.1.2)
+    let src = r##"
+let src = "let { x } = { x: 1 }\nlet P { x } = p\nprintln(x)\n"
+unwrap(meta.rename(src, #{ "x": "y" }))
+"##;
+    assert_eq!(
+        agree_tiered(src),
+        Ok(s(
+            "let { x: y } = { x: 1 }\nlet P { x: y } = p\nprintln(y)\n"
+        ))
+    );
+}
+
 // ── A field of () reads () ──────────────────────────────────────────
 #[test]
 fn a_field_of_unit_reads_unit() {

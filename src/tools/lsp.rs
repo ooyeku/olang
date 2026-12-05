@@ -2168,11 +2168,25 @@ fn rename_in(
         && r.bound
     {
         rename_checks(&r.name, None, new_name, true, text)?;
+        // a pattern's field shorthand keeps its field: `{ x }` → `{ x: y }`
+        let shorthands = resolved_ranges(
+            text,
+            nb,
+            &crate::tools::scope_refs::Resolved {
+                places: r.shorthands.clone(),
+                top_level: false,
+                ..r.clone()
+            },
+        );
         let edits: Vec<TextEdit> = resolved_ranges(text, nb, &r)
             .into_iter()
             .map(|range| TextEdit {
                 range,
-                new_text: new_name.to_string(),
+                new_text: if shorthands.contains(&range) {
+                    format!("{}: {}", r.name, new_name)
+                } else {
+                    new_name.to_string()
+                },
             })
             .collect();
         if edits.is_empty() {
@@ -3388,5 +3402,85 @@ mod symbol_kind_tests {
         assert_eq!(super::symbol_kind("share type Point"), SymbolKind::STRUCT);
         assert_eq!(super::symbol_kind("share let LIMIT"), SymbolKind::VARIABLE);
         assert_eq!(super::symbol_kind("let x"), SymbolKind::VARIABLE);
+    }
+}
+
+#[cfg(test)]
+mod rename_tests {
+    use lsp_types::Position;
+
+    /// `text` with the rename at `(line, character)` to `new` applied.
+    fn renamed(text: &str, line: u32, character: u32, new: &str) -> String {
+        let mut edits = super::rename_in(text, &None, Position::new(line, character), new)
+            .unwrap_or_else(|e| panic!("refused: {e}"));
+        edits.sort_by_key(|e| std::cmp::Reverse((e.range.start.line, e.range.start.character)));
+        let mut lines: Vec<String> = text.split('\n').map(String::from).collect();
+        for e in edits {
+            assert_eq!(e.range.start.line, e.range.end.line);
+            let l = &mut lines[e.range.start.line as usize];
+            let chars: Vec<char> = l.chars().collect();
+            let (a, b) = (
+                e.range.start.character as usize,
+                e.range.end.character as usize,
+            );
+            *l = chars[..a].iter().collect::<String>()
+                + &e.new_text
+                + &chars[b..].iter().collect::<String>();
+        }
+        lines.join("\n")
+    }
+
+    #[test]
+    fn a_field_shorthand_keeps_its_field() {
+        // renamed to `{ y }`, the pattern read the field `y`: the object
+        // has none, and the program stopped (1.1.2)
+        assert_eq!(
+            renamed("let o = { x: 1 }\nlet { x } = o\nprintln(x)\n", 2, 8, "y"),
+            "let o = { x: 1 }\nlet { x: y } = o\nprintln(y)\n"
+        );
+        assert_eq!(
+            renamed("fn f({ a, b }) = a + b\n", 0, 17, "c"),
+            "fn f({ a: c, b }) = c + b\n"
+        );
+        assert_eq!(
+            renamed(
+                "type P = struct { x: Int }\nlet P { x } = P { x: 1 }\nprintln(x)\n",
+                1,
+                8,
+                "y"
+            ),
+            "type P = struct { x: Int }\nlet P { x: y } = P { x: 1 }\nprintln(y)\n"
+        );
+        assert_eq!(
+            renamed(
+                "fn k(o) = match o { { kind } => kind, _ => 0 }\n",
+                0,
+                32,
+                "k2"
+            ),
+            "fn k(o) = match o { { kind: k2 } => k2, _ => 0 }\n"
+        );
+        // a field's own name is no binding: `{ x: v }` renames `v` alone
+        assert_eq!(
+            renamed("let { x: v } = { x: 1 }\nprintln(v)\n", 1, 8, "w"),
+            "let { x: w } = { x: 1 }\nprintln(w)\n"
+        );
+    }
+
+    #[test]
+    fn a_parameter_s_named_arguments_are_renamed_with_it() {
+        // renamed alone, `area(w: 2)` named a parameter no longer there
+        let src = "fn area(w, h = 1) = w * h\nprintln(area(w: 2, h: 3))\nprintln(area(2))\n";
+        let out =
+            "fn area(width, h = 1) = width * h\nprintln(area(width: 2, h: 3))\nprintln(area(2))\n";
+        assert_eq!(renamed(src, 0, 8, "width"), out);
+        // from the call's key too
+        assert_eq!(renamed(src, 1, 13, "width"), out);
+        // another function's `w` and a record's key are not the parameter
+        let src = "fn area(w) = w\nfn other(w) = w\nprintln(other(w: 1))\nprintln({ w: 2 })\n";
+        assert_eq!(
+            renamed(src, 0, 8, "v"),
+            "fn area(v) = v\nfn other(w) = w\nprintln(other(w: 1))\nprintln({ w: 2 })\n"
+        );
     }
 }

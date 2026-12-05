@@ -6067,6 +6067,23 @@ fn rename_walk(
         }
         return Ok(());
     }
+    // a pattern's field shorthand binds the name and names the field:
+    // renamed, it keeps the field (`{ x }` → `{ x: y }`)
+    if rule == Rule::struct_pattern_field {
+        let mut kids = pair.clone().into_inner();
+        if let (Some(one), None) = (kids.next(), kids.next())
+            && one.as_rule() == Rule::identifier
+            && let Some(new) = renames.get(one.as_str())
+        {
+            let span = one.as_span();
+            edits.push((
+                offset + span.start(),
+                offset + span.end(),
+                format!("{}: {}", one.as_str(), new),
+            ));
+            return Ok(());
+        }
+    }
     let in_type_body = in_type_body || matches!(rule, Rule::impl_decl | Rule::trait_decl);
     let mut ident_index = 0;
     for child in pair.into_inner() {
