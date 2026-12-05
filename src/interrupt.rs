@@ -727,9 +727,14 @@ pub fn metered() -> bool {
     METER.with(|m| !m.borrow().is_empty())
 }
 
-/// Where the polls' byte lives, for native code to read (0 or 1).
-pub fn flag_address() -> usize {
-    REQUESTED.as_ptr() as usize
+/// The byte's address, kept in memory: native code loads it once on
+/// entry and keeps it in a register, where a constant address would be
+/// rebuilt at every back edge's poll.
+static FLAG_CELL: &AtomicBool = &REQUESTED;
+
+/// Where `FLAG_CELL` lives, for native code to load the byte's address.
+pub fn flag_cell_address() -> usize {
+    &FLAG_CELL as *const &AtomicBool as usize
 }
 
 /// The stop as the tree-walker's error, built out of line: the polls
