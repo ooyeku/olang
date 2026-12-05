@@ -486,9 +486,9 @@ a rewrite for the record and `unwrap_or` forms, in `tools/idioms/`.
 
 A few things this chapter would like to recommend need the language to
 change, so they wait for a release after 1.0. The
-[roadmap](roadmap.md) lists them: a record literal with field
-shorthand (`{ holes }` for `{ holes: holes }`), an update form for
-nested fields, enum cases with named fields, string-prefix patterns in
-`match`, a placeholder in pipes (`map(_.name)`), slices (`xs[a..b]`),
-compound assignment (`n += 1`), an alias for a whole module, and an
-`olang fmt` that re-wraps long lines.
+[roadmap](roadmap.md) lists them: an update form for nested fields,
+enum cases with named fields, string-prefix patterns in `match`, a
+placeholder in pipes (`map(_.name)`), an alias for a whole module, and
+an `olang fmt` that re-wraps long lines. Field shorthand in a record
+literal (`{ holes, depth }`), slices (`xs[a..b]`) and compound
+assignment (`n += 1`) arrived in 1.2.0.

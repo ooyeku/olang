@@ -152,7 +152,10 @@ fn is_keyword(w: &str) -> bool {
 // A type's `>>` (`Map<String, List<Int>>`) closes two brackets in
 // `type_angles`.
 const MULTI_OPS: &[&str] = &[
-    "...", "|>", "=>", "->", "==", "!=", "<=", ">=", "&&", "||", "??", "..", "#{", "<<", ">>",
+    "...", "|>", "=>", "->", "==", "!=", "<=", ">=", "&&", "||", "??", "..=", "..", "#{", "<<",
+    ">>",
+    // compound assignment (OL-311): one token, or `n += 1` came out `n + = 1`
+    "+=", "-=", "*=", "/=", "%=",
 ];
 
 /// Tokenize one line known to start in Code mode. Returns the tokens,
@@ -534,8 +537,9 @@ fn spacing(p: &Tok, t: &Tok) -> usize {
     if matches!(pt, "(" | "[" | "." | ":") {
         return if pt == ":" { 1 } else { 0 };
     }
-    // Ranges glue on both sides: 1..5.
-    if tt == ".." || pt == ".." {
+    // Ranges glue on both sides: 1..5, 1..=5 (one token, or the `=`
+    // breathed as an assignment's: `1..= 5`), xs[a..].
+    if matches!(tt, ".." | "..=") || matches!(pt, ".." | "..=") {
         return 0;
     }
     // Empty braces glue: `{}` and `#{}`. Nested closers breathe (`} }`).
@@ -989,6 +993,27 @@ mod tests {
                 "let m: Map<String, List<Int>> = #{}\n",
                 "let m: Map<String, List<Int>> = #{}\n",
             ),
+        ] {
+            let out = format_source(src);
+            assert_eq!(out, want, "from {src:?}");
+            assert_eq!(
+                parser.parse_raw(src).unwrap(),
+                parser.parse_raw(&out).unwrap(),
+                "AST changed for {src:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn compound_assignment_and_inclusive_ranges_are_one_token() {
+        // `n += 1` came out `n + = 1`, and `1..=4` came out `1..= 4`.
+        let parser = Parser::new();
+        for (src, want) in [
+            ("let mut n = 1\nn+=2\n", "let mut n = 1\nn += 2\n"),
+            ("let mut n = 1\nn -= 2\nn*=3\n", "let mut n = 1\nn -= 2\nn *= 3\n"),
+            ("let mut xs = [1]\nxs[0] %=  2\n", "let mut xs = [1]\nxs[0] %= 2\n"),
+            ("for i in 1..=4 { i }\n", "for i in 1..=4 { i }\n"),
+            ("let xs = [1]\nlet a = xs[0 ..=1]\nlet b = xs[.. 1]\n", "let xs = [1]\nlet a = xs[0..=1]\nlet b = xs[..1]\n"),
         ] {
             let out = format_source(src);
             assert_eq!(out, want, "from {src:?}");

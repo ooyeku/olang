@@ -657,6 +657,17 @@ mod tests {
     }
 
     #[test]
+    fn a_shorthand_field_reads_its_name() {
+        // `{ holes, depth }` (OL-592): each field is the name it spells.
+        let src = "let holes = 1\nlet depth = 2\nlet r = { holes, depth }\nlet p = P { holes }\n";
+        assert_eq!(
+            cols(&resolve_at(src, 0, 4).unwrap()),
+            vec![(0, 4), (2, 10), (3, 12)]
+        );
+        assert_eq!(cols(&resolve_at(src, 1, 4).unwrap()), vec![(1, 4), (2, 17)]);
+    }
+
+    #[test]
     fn lambdas_loops_and_match_arms_bind_their_own() {
         let src = "let total = 5\nlet add = (total) => total + 1\nfor total in [1] { println(total) }\nlet r = match 2 { total => total }\nprintln(total)\n";
         assert_eq!(cols(&resolve_at(src, 0, 4).unwrap()), vec![(0, 4), (4, 8)]);

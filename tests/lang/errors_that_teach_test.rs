@@ -158,12 +158,16 @@ fn brackets_inside_strings_do_not_count_as_openers() {
     assert!(!text.contains("Unclosed"), "false positive: {text}");
 }
 
-// ── OL-345: `x += 1` names olang's own form, never "only in let" ─────
+// ── OL-345: `p.x += 1` names olang's own form, never "only in let" ───
+// (`total += 1` itself is compound assignment since 1.2.0, OL-311.)
 #[test]
-fn compound_assignment_suggests_the_rebinding() {
-    let text = suggestion_text("let mut total = 0\ntotal += 1\n");
-    assert!(text.contains("olang has no `+=`"), "got: {text}");
-    assert!(text.contains("Write `total = total + 1`"), "got: {text}");
+fn compound_assignment_to_a_field_suggests_the_spread() {
+    let text = suggestion_text("let mut p = { x: 0 }\np.x += 1\n");
+    assert!(
+        text.contains("`+=` assigns a name or an element, not a field"),
+        "got: {text}"
+    );
+    assert!(text.contains("Write `p = { ...p, x: p.x + 1 }`"), "got: {text}");
     assert!(text.contains("let mut"), "got: {text}");
     assert!(
         !text.contains("only allowed in let declarations"),

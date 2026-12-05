@@ -7,6 +7,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- **Field shorthand in record literals** (OL-592). `{ holes, depth }`
+  is `{ holes: holes, depth: depth }`, as a pattern's and a parameter's
+  fields already read. Shorthand fields can sit beside written fields
+  and spreads (`{ ...base, name, size: 2 }`), and a declared struct's
+  literal takes them (`Point { x, y }`). A single name in braces, `{ x }`,
+  is still the block that answers `x`. An object of one shorthand field
+  is written `{ x, }`. A loop's body is still a body: `for x in xs { y }`
+  does not read `xs { y }` as a struct literal.
+- **Compound assignment** (OL-311). `n += e` is `n = n + e`, with
+  `-=`, `*=`, `/=` and `%=` beside it, under every rule an assignment
+  has: the binding is `let mut`, and the assignment answers `()`.
+  `xs[i] += e` and `m.k[i] += e` write one element, and the index is
+  evaluated once. `olang fmt` keeps each operator as one token.
+- **Slices** (OL-309). `xs[a..b]`, `xs[a..=b]`, `xs[a..]` and `xs[..b]`
+  take part of a list, of a string (by character) or of a Bytes (a
+  view), by the rule `col.slice`, `str.substring` and `bytes.slice`
+  share: a bound past the end stops at the end, `a` at or past `b` is
+  empty, and a negative bound raises. Before, a range in a subscript
+  raised "Index must be an integer".
+
+### Fixed
+
+- **`olang fmt` no longer spaces an inclusive range** as `1..= 4`: `..=`
+  is one token and glues to its bounds as `..` does.
+
 ## [1.1.1] - 2026-12-03
 
 ### Fixed

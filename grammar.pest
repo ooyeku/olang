@@ -300,7 +300,14 @@ pipe_op       = { "|>" }
 // comparisons, as Kotlin's `?:` — `a.n ?? 0 > 3` is `(a.n ?? 0) > 3`.
 coalesce_op   = { "??" }
 unary_expr    = { unary_op* ~ call_expr }
-call_expr   = { primary ~ ( function_call | ("." ~ member_name) | lead_member | ("[" ~ expr ~ "]") | postfix_op )* }
+call_expr   = { primary ~ ( function_call | ("." ~ member_name) | lead_member | ("[" ~ expr ~ "]") | slice_open | postfix_op )* }
+// A slice with a bound left out: `xs[a..]` to the end, `xs[..b]` from the
+// start (OL-309). `xs[a..b]` is the subscript above, its range read as a
+// slice by the builder. Tried only after the subscript fails, so a plain
+// `xs[i]` is parsed once.
+slice_open  = { "[" ~ (slice_upto | slice_from) ~ "]" }
+slice_upto  = { range_op ~ expr }
+slice_from  = { expr ~ range_op }
 // A method chain may put each step on a line of its own, the `.` first:
 //
 //     let x = f
@@ -412,13 +419,22 @@ literal_type = { string | integer | boolean }
 // at all, so the capitalized name before the body stays a name.
 struct_literal = { (identifier ~ "{" ~ field_value_list ~ "}") | (!in_bare_head ~ type_name_upper ~ "{" ~ NL* ~ "}") }
 type_name_upper = ${ &ASCII_ALPHA_UPPER ~ identifier }
-anonymous_object = { "{" ~ field_value_list? ~ "}" }
+// `{ name }` alone is a block that answers `name`, as it was before
+// field shorthand: an object written with one shorthand field has a
+// second field or a trailing comma (`{ name, }`).
+anonymous_object = { !lone_name_block ~ "{" ~ field_value_list? ~ "}" }
+lone_name_block = _{ "{" ~ NL* ~ identifier ~ NL* ~ "}" }
 field_value_list = { NL* ~ field_value ~ (NL* ~ "," ~ NL* ~ field_value)* ~ NL* ~ ","? ~ NL* }
 // An object's key is a name or, for one that is not a name, a string:
 // `{ "P(B > A)": 0.9, n: 3 }` (read back with `o["P(B > A)"]` or
 // `map_get`). A declared struct's literal names its fields; the parser
 // refuses a quoted one there.
-field_value = { spread | ((identifier | string) ~ ":" ~ expr) }
+field_value = { spread | ((identifier | string) ~ ":" ~ expr) | field_shorthand }
+// `{ holes, depth }` for `{ holes: holes, depth: depth }` (OL-592), as a
+// pattern's and a parameter's field already reads. Not in a loop's
+// header read a second time (`loop_rest`): there `for x in xs { y }`
+// keeps `{ y }` as the body.
+field_shorthand = { !in_bare_head ~ identifier ~ &(NL* ~ ("," | "}")) }
 // `...e` inside a `#{ }` or `{ }` literal: e's entries, in order with the
 // written ones — a later key wins. The parser builds it as a call (see
 // `Parser::spread_literal`), so no tier has a form of its own for it.
@@ -460,5 +476,8 @@ return_expr = { return_kw ~ expr? }
 // `xs[i] = v` and `m.k[i] = v` write one element (the parser builds
 // them as an assignment of the list with that element replaced; see
 // `Parser::build_assignment`).
-assignment_expr = { identifier ~ index_target? ~ "=" ~ expr }
+assignment_expr = { identifier ~ index_target? ~ (compound_op | "=") ~ expr }
+// `n += 1` is `n = n + 1`, and `xs[i] += 1` is `xs[i] = xs[i] + 1` with
+// `i` evaluated once (OL-311). Atomic, so `+ =` is not one.
+compound_op = @{ ("+" | "-" | "*" | "/" | "%") ~ "=" ~ !"=" }
 index_target = { ("." ~ identifier)? ~ "[" ~ expr ~ "]" }

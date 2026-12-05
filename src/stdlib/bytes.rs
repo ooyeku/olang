@@ -446,6 +446,21 @@ fn slice(args: Vec<Value>) -> Result<Value, Box<dyn std::error::Error>> {
     Ok(Value::Native(NativeHandle::new(b.view(from, to))))
 }
 
+/// `b[from..to]` on a Bytes: a view of the bytes from `from` up to `to`
+/// (both already clamped by the slice's rule); `None` when `value` is not
+/// a Bytes.
+pub(crate) fn slice_view(value: &Value, from: usize, to: usize) -> Option<Value> {
+    let b = bytes_obj(value).ok()?;
+    let to = to.min(b.len);
+    let from = from.min(to);
+    Some(Value::Native(NativeHandle::new(b.view(from, to))))
+}
+
+/// The length of a Bytes, `None` when `value` is not one.
+pub(crate) fn bytes_len(value: &Value) -> Option<usize> {
+    bytes_obj(value).ok().map(|b| b.len)
+}
+
 /// The Bytes object behind a value, or what it was instead.
 fn bytes_obj(value: &Value) -> Result<&BytesObject, String> {
     match value {

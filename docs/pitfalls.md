@@ -554,7 +554,9 @@ A few things that are easy to forget rather than truly surprising:
   println(msg)
   ```
 
-- **No compound assignment.** `x += 1` does not parse; write `x = x + 1`.
+- **A compound assignment writes a name or an element, not a field.**
+  `x += 1` and `xs[i] += 1` work; `p.x += 1` does not parse, as
+  `p.x = 1` does not. Write `p = { ...p, x: p.x + 1 }`.
 - **An `if` takes `=>`, not braces around its condition's body.**
   `if x > 0 { ... }` is a parse error; write `if x > 0 => ...`, and
   `if x > 0 => { ... }` for several statements. There is no `? :`,

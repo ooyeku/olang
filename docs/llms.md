@@ -55,7 +55,7 @@ The sections after the table show each one working.
 | `and`, `or`, `not` | `&&`, `\|\|`, `!` | a condition must be a Bool: no truthiness |
 | `fn f(x) { ... }` | `fn f(x) = { ... }` or `fn f(x) = expr` | the body follows `=` |
 | `return x` at the end | `x` | a block's last expression is its value; `return` leaves early |
-| `x += 1` | `x = x + 1` | no compound assignment |
+| `p.x += 1` | `p = { ...p, x: p.x + 1 }` | `+=` assigns a name or an element (`x += 1`, `xs[i] += 1`), not a field |
 | `let x = 0` then `x = 1` | `let mut x = 0` then `x = 1` | a plain `let` cannot be reassigned |
 | `null`, `None`, `nil` | `()` | absence is the unit value; test it with `x == ()` |
 | `{"a": 1}` | `#{ "a": 1 }` | quote the keys: in `#{ a: 1 }`, `a` is a variable |

@@ -38,11 +38,11 @@ hint:
 ═══ Parse Error ═══
   File: counter.ol
   Error: expected unary expr
-  Location: Line 2, Column 8
+  Location: Line 2, Column 6
 
   Code Context:
-    2   │  total += 1
-        │         ^
+    2   │  p.n += 1
+        │       ^
 ```
 
 A program that parses and then fails gets an `Execution Error` report:
@@ -77,7 +77,7 @@ another language's syntax.
 |---|---|---|
 | `expected an operator or a function call` | `if x > 0 { ... }`, `c ? a : b`, `a and b` | `if x > 0 => ...`, `if c => a else => b`, `a && b` |
 | `expected param pattern` | `fn f(x) { ... }` | `fn f(x) = { ... }` |
-| `expected unary expr` | `x += 1` | `x = x + 1` |
+| `expected unary expr` | `p.n += 1` (a field is not assigned) | `p = { ...p, n: p.n + 1 }` |
 | `expected argument` | `map(xs, fn(x) => x)` | `map(xs, (x) => x)` |
 | `expected fn kw` | trait methods separated by `;` | one method per line |
 | `expected an operator or a function call — a backtick inside ${...} ends the template (templates do not nest)` | a template inside `${...}` | bind the inner template to a name first |

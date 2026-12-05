@@ -55,7 +55,7 @@ release and the date stays.
 | 1.1.3 | 1 February 2027 | Cancellation and timing; `olang test` over many files |
 | 1.1.4 | 1 March 2027 | Copies and slow paths on the compiled tiers |
 | 1.1.5 | 1 April 2027 | Channels, the plain `textarea`, tests that depend on timing |
-| 1.2.0 | 15 April 2027 | Standard library: XML and HTML, archives, semver, plist, file metadata, downloads, hashes. Tooling: `olang fmt` at a width, `olang fix records`, JSON output. `+=`, slices and field shorthand. The stdlib's new names, with the old ones kept as aliases. From 1.1.0: the public registry and its site, a split's second pane, a small window under its memory target, `olang test` keeping a path out of its walk |
+| 1.2.0 | 15 April 2027 | Standard library: XML and HTML, archives, semver, plist, file metadata, downloads, hashes. Tooling: `olang fmt` at a width, `olang fix records`, JSON output. The stdlib's new names, with the old ones kept as aliases. From 1.1.0: the public registry and its site, a split's second pane, a small window under its memory target, `olang test` keeping a path out of its walk |
 | 1.2.1 | 1 May 2027 | Tier fallbacks, the language server's delay on a large file |
 | 1.2.2, 1.2.3 | 1 June, 1 July 2027 | Fixes found in use |
 | 1.3.0 | 15 July 2027 | Concurrency: `chan.select`, sockets that do not cost a thread, one program image across workers, cancellation inside long builtins, native parallel loops. Packed arrays and string views. A profiler that names lines. Typed modules as Experimental |
@@ -225,9 +225,8 @@ for.
 | `[stdlib]` `sim`: what S6 left | `gui` apps in a world (`gui.platform()` answered there, so the headless driver can load); `w.client` reaching module cells; a stopped node refusing connections; tasks as coroutines rather than threads for speed | after 2.0 |
 | `[olang]` The bytecode tier recompiles a lambda whose captures change | `db.transaction`'s callback is compiled again at every call (`hof_function_id` in src/ovm/bytecode.rs) | 1.2.1 |
 | `[stdlib]` The `toad` module on the web | `toad` runs on the desktop only | after 2.0 |
-| `[olang]` Field shorthand in record literals, `{ holes }` for `{ holes: holes }` | patterns and parameters take it already; a literal refuses it (OL-592). From [Writing idiomatic olang](idioms.md) | 1.2.0 |
 | `[olang]` An update form for nested record fields, and enum cases with named fields | `{ ...m, view: { ...m.view, top: 0 } }` is today's nested update; a case with more than a few fields falls back to a record (OL-307, OL-313) | 2.0.0; named enum fields 1.3.0 |
-| `[olang]` String-prefix patterns in `match`, a placeholder in pipes, slices, `+=` | dispatch on a tag's prefix is a guard on every arm today (OL-292, OL-310, OL-309, OL-311) | slices and `+=` 1.2.0; patterns 1.4.0; the placeholder after 2.0 |
+| `[olang]` String-prefix patterns in `match`, a placeholder in pipes | dispatch on a tag's prefix is a guard on every arm today (OL-292, OL-310) | patterns 1.4.0; the placeholder after 2.0 |
 | `[olang]` Module aliases, and a warning when two `use m {}` namespaces collide | `use m as x` is refused; `core.search` and `face.search` bind one `search`, the later winning, with no warning (OL-312, OL-590) | the warning 1.1.2; aliases 1.3.0 |
 | `[tooling]` `olang fix records`, and an `olang fmt` that re-wraps at a width | olang's `tools/idioms/fix.ol` does the records rewrite today; fmt does not re-wrap (OL-588, OL-589) | 1.2.0 |
 

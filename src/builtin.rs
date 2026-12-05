@@ -543,6 +543,7 @@ impl BuiltinFunctions {
             (crate::parser::INDEX_SET_BUILTIN, 3),
             (crate::parser::INDEX_SET_IN_BUILTIN, 4),
             (crate::parser::MATMUL_BUILTIN, 2),
+            (crate::parser::SLICE_BUILTIN, 4),
         ] {
             functions.insert(
                 name.to_string(),
@@ -1569,6 +1570,7 @@ impl BuiltinFunctions {
             crate::parser::SPREAD_BUILTIN => builtins.spread(arguments),
             crate::parser::INDEX_SET_BUILTIN => Self::index_set(arguments),
             crate::parser::INDEX_SET_IN_BUILTIN => Self::index_set_in(arguments),
+            crate::parser::SLICE_BUILTIN => Self::slice(arguments),
             crate::parser::MATMUL_BUILTIN => match arguments.as_slice() {
                 [a, b] => crate::native::matmul(a, b)
                     .map_err(|message| InterpreterError::RuntimeError { message }),
@@ -4199,6 +4201,73 @@ impl BuiltinFunctions {
     /// `xs = __index_set(xs, i, v)`): `xs` with element `i` replaced; a
     /// negative `i` is out of range, as a read's is. In place when
     /// nothing else holds the list.
+    /// `xs[a..b]` (the parser's `__slice(xs, a, b, inclusive)`, OL-309):
+    /// the elements of a list, the characters of a string or the bytes of
+    /// a Bytes from `a` up to `b`, by the slices' one rule (`col.slice`,
+    /// `str.substring`, `bytes.slice`): a bound past the end stops at the
+    /// end, `a` at or past `b` is empty, a negative bound raises. A bound
+    /// left out (`xs[a..]`, `xs[..b]`) is `()`: the start or the end.
+    pub(crate) fn slice(args: Vec<Value>) -> Result<Value, InterpreterError> {
+        let [target, from, to, inclusive] = <[Value; 4]>::try_from(args).map_err(|args| {
+            InterpreterError::ArityMismatch {
+                expected: 4,
+                got: args.len(),
+            }
+        })?;
+        let len = match &target {
+            Value::List(items) => items.len(),
+            Value::String(s) => s.chars().count(),
+            other => match crate::stdlib::bytes::bytes_len(other) {
+                Some(n) => n,
+                None => {
+                    return Err(InterpreterError::TypeError {
+                        message: format!(
+                            "`[a..b]` slices a list, a string or Bytes, got {}",
+                            other.type_name()
+                        ),
+                    });
+                }
+            },
+        };
+        let bound = |v: &Value, what: &str, default: usize| -> Result<usize, InterpreterError> {
+            match v {
+                Value::Unit => Ok(default),
+                Value::Integer(n) if *n < 0 => Err(InterpreterError::RuntimeError {
+                    message: format!(
+                        "a slice's {what} {n} is negative: a position counts from 0"
+                    ),
+                }),
+                Value::Integer(n) => Ok((*n as u64).min(len as u64) as usize),
+                other => Err(InterpreterError::TypeError {
+                    message: format!(
+                        "a slice's {what} must be an Int, got {}",
+                        other.type_name()
+                    ),
+                }),
+            }
+        };
+        let from = bound(&from, "start", 0)?;
+        let mut to = bound(&to, "end", len)?;
+        if matches!(inclusive, Value::Boolean(true)) && to < len {
+            to += 1;
+        }
+        let to = to.max(from);
+        Ok(match &target {
+            Value::List(items) => {
+                if from == 0 && to == items.len() {
+                    Value::List(items.clone())
+                } else {
+                    Value::List(items[from..to].to_vec().into())
+                }
+            }
+            Value::String(s) => {
+                Value::String(crate::stdlib::string::substring(s, from, to).to_string().into())
+            }
+            other => crate::stdlib::bytes::slice_view(other, from, to)
+                .expect("a Bytes: its length was read above"),
+        })
+    }
+
     pub(crate) fn index_set(mut args: Vec<Value>) -> Result<Value, InterpreterError> {
         if args.len() != 3 {
             return Err(InterpreterError::ArityMismatch {

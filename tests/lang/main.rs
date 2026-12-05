@@ -26,6 +26,7 @@ mod freeze_numbers_test;
 mod import_alias_test;
 mod import_clash_test;
 mod join_rendering_test;
+mod language_additions_1_2_test;
 mod language_basics_test;
 mod language_papercuts_test;
 mod lexical_lookup_test;

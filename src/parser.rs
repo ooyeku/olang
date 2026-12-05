@@ -181,12 +181,23 @@ pub const MATMUL_BUILTIN: &str = "__matmul";
 /// v)`, the record with its list at `k` written as `xs[i] = v` writes.
 pub const INDEX_SET_IN_BUILTIN: &str = "__index_set_in";
 
+/// The name `xs[f()] += e` binds its index to, so `f()` runs once:
+/// `{ let __compound_index = f(); xs[__compound_index] = … }`. Never written.
+pub const COMPOUND_INDEX_NAME: &str = "__compound_index";
+
+/// The builtin `xs[a..b]` is built by: `__slice(xs, a, b, inclusive)`,
+/// a bound left out passed as `()`. The elements of a list, the
+/// characters of a string or the bytes of a Bytes from `a` up to `b`, by
+/// the slices' one rule (`col.slice`). Never written.
+pub const SLICE_BUILTIN: &str = "__slice";
+
 /// The builtins the parser builds forms with, which no program names.
 pub fn is_hidden_builtin(name: &str) -> bool {
     name == SPREAD_BUILTIN
         || name == INDEX_SET_BUILTIN
         || name == INDEX_SET_IN_BUILTIN
         || name == MATMUL_BUILTIN
+        || name == SLICE_BUILTIN
 }
 
 /// One item of a `#{ }` or `{ }` literal: a written entry, or `...e`.
@@ -2354,9 +2365,51 @@ impl Parser {
                         pending_args = Vec::new();
                     }
                     let index_expr = self.build_expr(pair.into_inner())?;
-                    expr = Expr::Index {
-                        object: Box::new(expr),
-                        index: Box::new(index_expr),
+                    expr = match index_expr {
+                        // `xs[a..b]`, `xs[a..=b]`: a slice (OL-309).
+                        Expr::Range {
+                            start,
+                            end,
+                            inclusive,
+                        } => Self::slice_call(expr, Some(*start), Some(*end), inclusive),
+                        index_expr => Expr::Index {
+                            object: Box::new(expr),
+                            index: Box::new(index_expr),
+                        },
+                    };
+                }
+                Rule::slice_open => {
+                    if !pending_args.is_empty() {
+                        expr = Expr::Call {
+                            callee: Box::new(expr),
+                            arguments: pending_args,
+                        };
+                        pending_args = Vec::new();
+                    }
+                    let side = pair.into_inner().next().ok_or_else(|| ParseError::InvalidSyntax {
+                        message: "Missing slice bound".to_string(),
+                    })?;
+                    let upto = side.as_rule() == Rule::slice_upto;
+                    let mut bound = None;
+                    let mut inclusive = false;
+                    for part in side.into_inner() {
+                        match part.as_rule() {
+                            Rule::range_op => inclusive = part.as_str() == "..=",
+                            Rule::expr => bound = Some(self.build_expr(part.into_inner())?),
+                            _ => {}
+                        }
+                    }
+                    if !upto && inclusive {
+                        return Err(ParseError::InvalidSyntax {
+                            message: "`xs[a..=]` has no last element to include: write \
+                                      `xs[a..]` for the rest from `a`"
+                                .to_string(),
+                        });
+                    }
+                    expr = if upto {
+                        Self::slice_call(expr, None, bound, inclusive)
+                    } else {
+                        Self::slice_call(expr, bound, None, false)
                     };
                 }
                 Rule::postfix_op => {
@@ -4449,6 +4502,16 @@ impl Parser {
         let key = pairs.next().ok_or_else(|| ParseError::InvalidSyntax {
             message: "Missing field name".to_string(),
         })?;
+        // `{ holes, depth }`: each field the name of the same spelling
+        // (OL-592), built as `{ holes: holes, depth: depth }`, so every
+        // tier and tool reads the long form.
+        if key.as_rule() == Rule::field_shorthand {
+            let name = key.as_str().trim().to_string();
+            return Ok(FieldValue {
+                name: name.clone(),
+                value: Expr::Identifier(name),
+            });
+        }
         // `{ "P(B > A)": 0.9 }`: a key that is not a name, quoted.
         let name = if key.as_rule() == Rule::string {
             self.unquote_string(key.as_str())?
@@ -4724,28 +4787,45 @@ impl Parser {
         })
     }
 
-    fn build_assignment(&self, mut pairs: Pairs<Rule>) -> Result<Expr, ParseError> {
-        let identifier = pairs.next().ok_or_else(|| ParseError::InvalidSyntax {
+    fn build_assignment(&self, pairs: Pairs<Rule>) -> Result<Expr, ParseError> {
+        let mut identifier = None;
+        let mut path = None;
+        let mut compound = None;
+        let mut value = None;
+        for pair in pairs {
+            match pair.as_rule() {
+                Rule::identifier if identifier.is_none() => identifier = Some(pair),
+                Rule::index_target => path = Some(pair),
+                Rule::compound_op => compound = Some(Self::compound_binary_op(pair.as_str())),
+                _ => value = Some(pair),
+            }
+        }
+        let identifier = identifier.ok_or_else(|| ParseError::InvalidSyntax {
             message: "Missing identifier in assignment".to_string(),
         })?;
-        let mut value = pairs.next().ok_or_else(|| ParseError::InvalidSyntax {
+        let value = value.ok_or_else(|| ParseError::InvalidSyntax {
             message: "Missing value in assignment".to_string(),
         })?;
         let target = identifier.as_str().to_string();
-        if value.as_rule() != Rule::index_target {
+        let mut element = self.build_expr(value.into_inner())?;
+        let Some(path) = path else {
+            // `n += e`: `n = n + e`, so every rule an assignment has holds
+            // as written (OL-311).
+            if let Some(op) = compound {
+                element = Expr::BinaryOp {
+                    left: Box::new(Expr::Identifier(target.clone())),
+                    op,
+                    right: Box::new(element),
+                };
+            }
             return Ok(Expr::Assignment {
                 target,
-                value: Box::new(self.build_expr(value.into_inner())?),
+                value: Box::new(element),
             });
-        }
+        };
         // `xs[i] = v` / `m.k[i] = v`: the target rebound to itself with the
         // element replaced, so every rule an assignment has (the binding
         // must be `let mut`, not a capture) holds as written.
-        let path = value;
-        value = pairs.next().ok_or_else(|| ParseError::InvalidSyntax {
-            message: "Missing value in assignment".to_string(),
-        })?;
-        let element = self.build_expr(value.into_inner())?;
         let mut field = None;
         let mut index = None;
         for part in path.into_inner() {
@@ -4755,9 +4835,43 @@ impl Parser {
                 _ => {}
             }
         }
-        let index = index.ok_or_else(|| ParseError::InvalidSyntax {
+        let mut index = index.ok_or_else(|| ParseError::InvalidSyntax {
             message: "Missing index in assignment".to_string(),
         })?;
+        // `xs[i] += e`: `xs[i] = xs[i] + e` with `i` evaluated once. An
+        // index that is a name or a literal is read twice as written; any
+        // other is bound first, in a block of its own.
+        let mut index_let = None;
+        if let Some(op) = compound {
+            if !matches!(
+                index,
+                Expr::Identifier(_)
+                    | Expr::Integer(_)
+                    | Expr::String(_)
+                    | Expr::Boolean(_)
+            ) {
+                index_let = Some(std::mem::replace(
+                    &mut index,
+                    Expr::Identifier(COMPOUND_INDEX_NAME.to_string()),
+                ));
+            }
+            let mut holder = Expr::Identifier(target.clone());
+            if let Some(key) = &field {
+                holder = Expr::FieldAccess {
+                    object: Box::new(holder),
+                    field: key.clone(),
+                };
+            }
+            let current = Expr::Index {
+                object: Box::new(holder),
+                index: Box::new(index.clone()),
+            };
+            element = Expr::BinaryOp {
+                left: Box::new(current),
+                op,
+                right: Box::new(element),
+            };
+        }
         let me = Argument::Positional(Expr::Identifier(target.clone()));
         let call = match field {
             None => Expr::Call {
@@ -4778,10 +4892,49 @@ impl Parser {
                 ],
             },
         };
-        Ok(Expr::Assignment {
+        let assignment = Expr::Assignment {
             target,
             value: Box::new(call),
+        };
+        Ok(match index_let {
+            None => assignment,
+            Some(first) => Expr::Block(vec![
+                crate::ast::Statement::LetDecl(crate::ast::LetDecl {
+                    name_span: None,
+                    mutable: false,
+                    pattern: crate::ast::Pattern::Identifier(COMPOUND_INDEX_NAME.to_string()),
+                    type_annotation: None,
+                    value: Some(first),
+                }),
+                crate::ast::Statement::Expression(assignment),
+            ]),
         })
+    }
+
+    /// `xs[a..b]` as the call it is built as: `__slice(xs, a, b,
+    /// inclusive)`, a bound left out passed as `()`.
+    fn slice_call(object: Expr, from: Option<Expr>, to: Option<Expr>, inclusive: bool) -> Expr {
+        let bound = |b: Option<Expr>| Argument::Positional(b.unwrap_or_else(|| Expr::Tuple(Arc::new(Vec::new()))));
+        Expr::Call {
+            callee: Box::new(Expr::Identifier(SLICE_BUILTIN.to_string())),
+            arguments: vec![
+                Argument::Positional(object),
+                bound(from),
+                bound(to),
+                Argument::Positional(Expr::Boolean(inclusive)),
+            ],
+        }
+    }
+
+    /// The operator of a compound assignment's `+=`, `-=`, `*=`, `/=`, `%=`.
+    fn compound_binary_op(text: &str) -> BinaryOp {
+        match text.trim_end_matches('=') {
+            "+" => BinaryOp::Add,
+            "-" => BinaryOp::Subtract,
+            "*" => BinaryOp::Multiply,
+            "/" => BinaryOp::Divide,
+            _ => BinaryOp::Modulo,
+        }
     }
 
     fn build_template_string(&self, pairs: Pairs<Rule>) -> Result<Expr, ParseError> {
@@ -5810,13 +5963,18 @@ impl ErrorSuggestionEngine {
             });
         }
 
-        // `x += 1`: olang has no compound assignment (OL-345)
-        if let Some((name, op, rhs)) = compound_assignment(line_content) {
+        // `p.x += 1`: a compound assignment writes a name or an element
+        // (`n += 1`, `xs[i] += 1`, OL-311), not a field (OL-345)
+        if let Some((name, op, rhs)) = compound_assignment(line_content)
+            && let Some((record, field)) = name.rsplit_once('.')
+        {
             suggestions.push(ErrorSuggestion {
-                message: format!("olang has no `{op}=`"),
-                fix: Some(format!("Write `{name} = {name} {op} {rhs}`")),
+                message: format!("`{op}=` assigns a name or an element, not a field"),
+                fix: Some(format!(
+                    "Write `{record} = {{ ...{record}, {field}: {name} {op} {rhs} }}`"
+                )),
                 help: Some(format!(
-                    "`{name}` must be bound with `let mut` to be assigned again"
+                    "`{record}` must be bound with `let mut` to be assigned again"
                 )),
                 severity: SuggestionSeverity::Hint,
             });

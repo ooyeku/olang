@@ -339,6 +339,26 @@ value to pass on. `println(n = 3)` prints `()`, `let y = (x = 5)` binds
 (end it with the name, `{ total = total + n; total }`, when its value
 is wanted). Every tier agrees.
 
+A **compound assignment** applies an arithmetic operator and assigns
+the result: `n += e` is `n = n + e`, and `-=`, `*=`, `/=` and `%=` are
+the same with their operator. It is an assignment, so it follows the
+same rules: the binding must be `let mut`, and it answers `()`. `+=`
+works for whatever `+` does, so `s += "!"` appends to a string and
+`xs += [x]` to a list. On an element, `xs[i] += 1` is
+`xs[i] = xs[i] + 1`, and `m.k[i] += 1` works the same way one level
+into a record. The index is evaluated once, so `xs[next()] += 1` calls
+`next` one time.
+
+```olang
+let mut total = 0
+for n in [1, 2, 3, 4] { total += n }
+let mut counts = [0, 0]
+counts[1] += 5
+let mut label = "n="
+label += to_string(total)
+println(label, counts)   // n=10 [0, 5]
+```
+
 ### The mutability model
 
 olang separates two things: *bindings* are reassignable when declared
@@ -743,7 +763,7 @@ to the tightest:
 | 11 | `+` `-` | additive |
 | 12 | `*` `/` `%` `@` | multiplicative; `@` is the matrix product |
 | 13 | `-` `!` (prefix) | unary |
-| 14 | `f(x)` `.field` `[i]` `?` | call, access, index, try |
+| 14 | `f(x)` `.field` `[i]` `[a..b]` `?` | call, access, index, slice, try |
 
 All binary operators are **left-associative**, and comparisons do not
 chain: `a < b < c` and `a == b == c` are parse errors (write `a < b &&
@@ -1121,6 +1141,22 @@ board.cells[1] = "x"
 println(board.cells)   // ["", "x", ""]
 ```
 
+`xs[a..b]` is a **slice**: a new list of the elements from index `a`
+up to but not including `b`. `xs[a..=b]` includes `b`, `xs[a..]` runs
+to the end and `xs[..b]` starts at 0. Slices follow the same rule as
+`col.slice`, `str.substring` and `bytes.slice`. A bound past the end
+stops at the end, `a` at or past `b` gives an empty list, and a
+negative bound raises, because a position counts from 0. A string's
+slice counts characters, as `s[i]` does, and a Bytes slice is a view
+of its bytes.
+
+```olang
+let xs = [10, 20, 30, 40, 50]
+println(xs[1..3], xs[1..=3], xs[..2], xs[3..])   // [20, 30] [20, 30, 40] [10, 20] [40, 50]
+println(xs[3..99], xs[4..1])                     // [40, 50] []
+println("héllo"[1..4])                           // éll
+```
+
 Multi-line list literals may end with a trailing comma:
 
 ```olang
@@ -1348,8 +1384,25 @@ println(to_string(o.email == () && j.email == ()))   // true: absent is ()
 
 A misspelt key is reported by `olang check` before the program runs.
 
+A field whose value is a variable of the same name can be written as
+the name alone: `{ holes, depth }` is `{ holes: holes, depth: depth }`.
+This is the same shorthand a pattern (`{ holes } => …`) and a
+parameter use. Shorthand fields can sit beside written fields and
+spreads (`{ ...base, name, size: 2 }`), and a declared struct's literal
+takes them too (`Point { x, y }`).
+
+```olang
+let name = "ada"
+let age = 36
+let user = { name, age, admin: false }
+println(user)   // { name: "ada", age: 36, admin: false }
+```
+
 **Disambiguation note:** `{ ... }` containing statements is a
 [block](#blocks-are-expressions); `{ name: expr }` is an object literal.
+A single name in braces, `{ x }`, is a block that answers `x`, as it
+was before field shorthand. An object with one shorthand field is
+written with a trailing comma: `{ x, }`.
 
 ## Control flow
 
@@ -1880,6 +1933,8 @@ println(typeof(p))   // Point
 ```
 
 Struct values are immutable; build a new one to "change" a field.
+A field taken from a variable of the same name can be written as the
+name alone: `Point { x, y }` is `Point { x: x, y: y }`.
 
 **Construction is validated against the declaration.** A struct literal
 must name a declared struct type and supply exactly the declared fields —
