@@ -673,3 +673,67 @@ fn a_use_of_a_module_that_is_not_there_is_an_error() {
     assert!(!dep.join("olang.lock").exists(), "check wrote a lock");
     let _ = std::fs::remove_dir_all(&dep);
 }
+
+#[test]
+fn a_use_whose_module_would_not_load_is_an_error() {
+    // 1.1.2: `olang check` called a file clean when the module it imports
+    // does not parse, or does not share a name its `use` lists, and the
+    // run stopped at that `use`.
+    let dir = project(
+        "unloadable_use",
+        &[
+            ("broken.ol", "share fn add(a, b) = a + b\nfn helper( = 1\n"),
+            (
+                "calc.ol",
+                "share fn add(a, b) = a + b\nfn sub(a, b) = a - b\n",
+            ),
+            (
+                "shapes.ol",
+                "share type Shape = enum { Sq(Int), Rc(Int, Int) }\nshare let ORIGIN = (0, 0)\n\
+                 share let (lo, hi) = (1, 2)\nshare use calc { add as plus }\nmeta fn twice(e) = e\n",
+            ),
+            ("parse.ol", "use broken { add }\nprintln(add(1, 2))\n"),
+            ("private.ol", "use calc { add, sub }\nprintln(sub(3, 1))\n"),
+            ("typo.ol", "use calc { ad }\nprintln(ad(1, 2))\n"),
+            ("pattern.ol", "use shapes { lo }\nprintln(lo)\n"),
+            (
+                "fine.ol",
+                "use shapes { Shape, Sq, ORIGIN, plus as p, twice }\nuse calc\nprintln(p(1, 2))\nprintln(add(1, 2))\n",
+            ),
+        ],
+    );
+    let mut c = Client::start();
+    for (file, says) in [
+        ("parse.ol", "module 'broken'"),
+        ("private.ol", "Cannot find 'sub' in calc"),
+        ("typo.ol", "did you mean 'add'?"),
+        ("pattern.ol", "Cannot find 'lo' in shapes"),
+    ] {
+        let (errors, _, report) = check(&dir.join(file));
+        assert!(errors >= 1 && report.contains(says), "{file}: {report}");
+        let ds = agree(&mut c, &dir.join(file));
+        assert!(
+            ds.iter()
+                .any(|d| d["severity"] == 1 && d["message"].as_str().unwrap_or("").contains(says)),
+            "{file}: {ds:#?}"
+        );
+        // and the run stops where the checker said
+        let run = std::process::Command::new(env!("CARGO_BIN_EXE_olang"))
+            .arg(dir.join(file))
+            .output()
+            .expect("olang runs");
+        assert!(!run.status.success(), "{file} ran");
+    }
+    let (errors, _, report) = check(&dir.join("fine.ol"));
+    assert_eq!(errors, 0, "{report}");
+    let run = std::process::Command::new(env!("CARGO_BIN_EXE_olang"))
+        .arg(dir.join("fine.ol"))
+        .output()
+        .expect("olang runs");
+    assert!(
+        run.status.success(),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
