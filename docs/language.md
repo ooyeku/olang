@@ -2638,7 +2638,9 @@ module it loaded at run time whether it has one
 (`if map_get(plugin, "init") != () => …`). Because a later wildcard
 import rebinds any earlier import of the same name,
 `olang check` warns when it can see the collision; the alias form is
-the resolution that keeps both names.
+the resolution that keeps both names. Two modules of one last name
+(`use core.search {}` and `use face.search {}`) bind one namespace,
+`search`, the later winning; `olang check` warns at the second `use`.
 
 `share use other { name }` re-exports an import (transitive
 sharing); `share use other { name as alias }` re-exports it under the
