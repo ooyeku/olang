@@ -605,19 +605,23 @@ already binds — an import never replaces a program's own name. Alias the impor
     /// (`Cannot find module 'lib.nothere'`, or why a declared dependency
     /// did not resolve).
     pub fn resolve_use(&mut self, module_path: &str) -> Result<(), String> {
-        self.resolve_module_path(module_path)
-            .map(|_| ())
-            .map_err(|e| {
-                // the run's own words, as its error formatter says them
-                let text = super::errors::IntuitiveErrorFormatter::default().format_error(&e);
-                let first = text
-                    .lines()
-                    .map(|l| l.trim())
-                    .find(|l| !l.is_empty())
-                    .unwrap_or("")
-                    .to_string();
-                first.strip_prefix("Error: ").unwrap_or(&first).to_string()
-            })
+        self.resolve_use_file(module_path).map(|_| ())
+    }
+
+    /// The file a `use` of `module_path` loads, as `resolve_use` finds it
+    /// (an embedded or stdlib module answers its virtual path).
+    pub fn resolve_use_file(&mut self, module_path: &str) -> Result<std::path::PathBuf, String> {
+        self.resolve_module_path(module_path).map_err(|e| {
+            // the run's own words, as its error formatter says them
+            let text = super::errors::IntuitiveErrorFormatter::default().format_error(&e);
+            let first = text
+                .lines()
+                .map(|l| l.trim())
+                .find(|l| !l.is_empty())
+                .unwrap_or("")
+                .to_string();
+            first.strip_prefix("Error: ").unwrap_or(&first).to_string()
+        })
     }
 
     /// Load a module from the file system or standard library
@@ -1865,7 +1869,7 @@ already binds — an import never replaces a program's own name. Alias the impor
 
 /// The names of the `meta fn`s a module's source declares — read from the
 /// text, since expansion has stripped them from the parsed program.
-fn macro_names_in(source: &str) -> Vec<String> {
+pub(crate) fn macro_names_in(source: &str) -> Vec<String> {
     let mut out = Vec::new();
     for line in source.lines() {
         let t = line.trim_start();

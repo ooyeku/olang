@@ -16,6 +16,7 @@ use std::sync::Arc;
 mod errors;
 pub(crate) mod loop_promo;
 mod modules;
+pub(crate) use modules::macro_names_in;
 pub(crate) mod ops;
 
 /// The recursion limit that turns runaway recursion into a clean

@@ -2172,7 +2172,7 @@ fn project_dependencies(root: &Path) -> (HashMap<String, PathBuf>, HashMap<Strin
 /// is not there, a typo'd package, a declared dependency that does not
 /// resolve. Said as the run says it, at the `use` (OL-354).
 fn unresolvable_uses(program: &Program, dir: &Path) -> Vec<CheckDiagnostic> {
-    let uses: Vec<(u32, u32, String)> = program
+    let uses: Vec<(u32, u32, String, &[crate::ast::UseItem])> = program
         .statements
         .iter()
         .filter_map(|stmt| {
@@ -2184,7 +2184,7 @@ fn unresolvable_uses(program: &Program, dir: &Path) -> Vec<CheckDiagnostic> {
                 Statement::UseDecl(u) | Statement::ShareDecl(crate::ast::ShareDecl::Use(u))
                     if !u.path.is_empty() =>
                 {
-                    Some((line, column, u.path.join(".")))
+                    Some((line, column, u.path.join("."), u.items.as_slice()))
                 }
                 _ => None,
             }
@@ -2226,7 +2226,7 @@ fn unresolvable_uses(program: &Program, dir: &Path) -> Vec<CheckDiagnostic> {
         gone.hash(&mut h);
         h.finish() as usize
     });
-    let resolves = |folder: &Path, path: &str| -> Result<(), String> {
+    let resolves = |folder: &Path, path: &str| -> Result<PathBuf, String> {
         RESOLVERS.with(|cell| {
             let mut all = cell.borrow_mut();
             let fresh = all.get(folder).is_none_or(|(k, _)| *k != deps_key);
@@ -2239,15 +2239,25 @@ fn unresolvable_uses(program: &Program, dir: &Path) -> Vec<CheckDiagnostic> {
                 }
                 all.insert(folder.to_path_buf(), (deps_key, r));
             }
-            all.get_mut(folder).expect("made above").1.resolve_use(path)
+            all.get_mut(folder)
+                .expect("made above")
+                .1
+                .resolve_use_file(path)
         })
     };
     uses.into_iter()
-        .filter_map(|(line, column, path)| {
-            let message = resolves(dir, &path).err()?;
-            if folders[1..].iter().any(|f| resolves(f, &path).is_ok()) {
-                return None;
-            }
+        .filter_map(|(line, column, path, items)| {
+            let message = match resolves(dir, &path) {
+                // found: the run then loads it, and stops at a module that
+                // does not parse or does not share a name the `use` lists
+                Ok(file) => unloadable_use(&file, &path, items)?,
+                Err(message) => {
+                    if folders[1..].iter().any(|f| resolves(f, &path).is_ok()) {
+                        return None;
+                    }
+                    message
+                }
+            };
             Some(CheckDiagnostic {
                 line,
                 column,
@@ -2259,6 +2269,139 @@ fn unresolvable_uses(program: &Program, dir: &Path) -> Vec<CheckDiagnostic> {
             })
         })
         .collect()
+}
+
+/// Why a `use` that found its module's file still stops the run when it
+/// loads it, as the run says it: the module does not parse, or a name the
+/// `use` lists is none the module shares. `None` when it loads, or when
+/// what it shares cannot be known here (a `share use` of a whole module,
+/// a module built into olang). `olang check` called both clean, and the
+/// run stopped at the `use`.
+fn unloadable_use(file: &Path, path: &str, items: &[crate::ast::UseItem]) -> Option<String> {
+    if !file.is_file() {
+        return None;
+    }
+    let src = crate::tools::read_source(file).ok()?;
+    let module = match parsed_module(file, &src) {
+        Some(m) => m,
+        None => {
+            let e = crate::parser::Parser::new()
+                .parse_module(&src, file.parent())
+                .err()?;
+            let first = e
+                .to_string()
+                .lines()
+                .map(str::trim)
+                .find(|l| !l.is_empty())
+                .unwrap_or("")
+                .to_string();
+            return Some(format!(
+                "module '{}' ({}) does not parse, so the run stops here: {}",
+                path,
+                file.display(),
+                first
+            ));
+        }
+    };
+    let listed: Vec<&str> = items
+        .iter()
+        .filter_map(|i| match i {
+            crate::ast::UseItem::Specific(n) => Some(n.as_str()),
+            crate::ast::UseItem::Aliased { name, .. } => Some(name.as_str()),
+            crate::ast::UseItem::Wildcard => None,
+        })
+        .collect();
+    if listed.is_empty() {
+        return None;
+    }
+    let shared = shared_names(&module)?;
+    let macros = crate::interpreter::macro_names_in(&src);
+    let missing = listed
+        .into_iter()
+        .find(|n| !shared.iter().any(|s| s == n) && !macros.iter().any(|m| m == n))?;
+    let mut message = format!("Cannot find '{}' in {}", missing, path);
+    let near = |s: &&String| {
+        let d = edit_distance(s, missing);
+        d == 1 || (d == 2 && missing.chars().count() >= 5)
+    };
+    if destructured_share(&module, missing) {
+        message.push_str(
+            " — the module binds it in a `share let` with a pattern, which shares none of \
+its names; share it with a `share let` of its own",
+        );
+    } else if let Some(near) = shared
+        .iter()
+        .filter(|s| !s.starts_with("__"))
+        .filter(near)
+        .min_by_key(|s| edit_distance(s, missing))
+    {
+        message.push_str(&format!(" — did you mean '{}'?", near));
+    } else if shared.is_empty() {
+        message.push_str(" — it shares nothing (`share fn`, `share let`, `share type`)");
+    }
+    Some(message)
+}
+
+/// Whether `name` is bound by one of the module's `share let`s with a
+/// pattern (`share let (lo, hi) = …`), which the load does not export.
+fn destructured_share(module: &Program, name: &str) -> bool {
+    module.statements.iter().any(|stmt| match stmt.unwrapped() {
+        Statement::ShareDecl(crate::ast::ShareDecl::Let(l))
+            if !matches!(l.pattern, crate::ast::Pattern::Identifier(_)) =>
+        {
+            let mut names = std::collections::HashSet::new();
+            crate::resolve::pattern_names_of(&l.pattern, &mut names);
+            names.contains(name)
+        }
+        _ => false,
+    })
+}
+
+/// Every name a module's `share`s bind, as loading it exports them: its
+/// shared functions, a `share let` of one name, types (an enum's
+/// variants with it) and re-exports. `None` when a re-export takes a whole module
+/// (`share use m` or `{ * }`), whose names are that module's.
+fn shared_names(module: &Program) -> Option<Vec<String>> {
+    use crate::ast::ShareDecl;
+    let mut out = Vec::new();
+    for stmt in &module.statements {
+        let Statement::ShareDecl(d) = stmt.unwrapped() else {
+            continue;
+        };
+        match d {
+            ShareDecl::Function(f) => out.push(f.name.clone()),
+            // a pattern's names are bound in the module and shared by none
+            ShareDecl::Let(l) => {
+                if let crate::ast::Pattern::Identifier(n) = &l.pattern {
+                    out.push(n.clone());
+                }
+            }
+            ShareDecl::Type(t) => {
+                out.push(t.name.clone());
+                if let crate::ast::TypeDefinition::Enum { variants } = &t.definition {
+                    out.extend(variants.iter().map(|v| v.name.clone()));
+                }
+            }
+            ShareDecl::Use(u) => {
+                if u.items.is_empty()
+                    || u.items
+                        .iter()
+                        .any(|i| matches!(i, crate::ast::UseItem::Wildcard))
+                {
+                    return None;
+                }
+                out.extend(
+                    u.items
+                        .iter()
+                        .filter_map(|i| i.bound_name().map(String::from)),
+                );
+            }
+            // a trait and an impl apply once the module loads; neither is
+            // a name it exports
+            ShareDecl::Trait(_) | ShareDecl::Impl(_) => {}
+        }
+    }
+    Some(out)
 }
 
 fn modules_used_by(
