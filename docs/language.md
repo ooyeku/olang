@@ -1560,7 +1560,7 @@ println(describe(0) + ", " + describe(2) + ", " + describe(7) + ", " + describe(
 | List | `[a, b]`, `[h, ...t]` | exact shape, or head + rest |
 | Enum variant | `Some(v)`, `Node(l, r)` | that variant, binding payloads |
 | Result | `Ok(v)`, `Err(e)` | result values |
-| Struct | `Point { x, y }` | struct fields (shorthand or `field: pat`) |
+| Struct | `Point { x, y }` | a struct having those fields (shorthand or `field: pat`); the type's name is not compared, so `Point { x, y }` also matches a `Coord` with an `x` and a `y` (test `typeof(v) == "Point"` in a guard; comparing the name is proposed for 2.0.0) |
 | Record | `{ kind: k }`, `{}` | a record — a map, an object, a parsed JSON object or a struct — having those keys; `{}` names none and matches any record, never a List, a String, `()` or a number |
 | Guard | `pat if cond` | pattern plus condition |
 

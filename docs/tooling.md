@@ -557,7 +557,7 @@ message, tags, line, column, end_line, end_column, range }`:
 `severity` `error`, `warning`, `information` or `hint`; `code` the rule
 (`syntax`, `macro`, `scope`, `runtime`, `type`, `advisory`, an
 advisory's class — `shadow`, `exhaustiveness`, `shape`, `keys`,
-`result`, `copy`, `no_effect` — `unused` for a name nothing reads, `allow` for an
+`result`, `copy`, `no_effect`, `pattern` — `unused` for a name nothing reads, `allow` for an
 [allow comment](#allowing-one-line) that names no class (a warning), `manifest` for olang.toml:
 a `[package] olang` that is not a version is an error, since it names the oldest olang the
 project runs on, see [packages.md](packages.md));
@@ -762,7 +762,7 @@ let cell = 2
 ```
 
 The names are the classes `[check] promote` takes (`exhaustiveness`,
-`shape`, `keys`, `result`, `shadow`, `copy`, `no_effect`, `tier`), plus
+`shape`, `keys`, `result`, `shadow`, `copy`, `no_effect`, `tier`, `pattern`), plus
 `unused` for the hint of a name nothing reads and `all` for every one of
 them; a list is separated by commas, and the text after its last name is
 free. An allow applies to its one line — the line a finding is reported
@@ -987,7 +987,10 @@ building on every pass: a temporary read again after the rebind, or a
 prepend — see [the rebind forms](performance.md#the-rebind-forms)),
 `no_effect` (an expression statement whose value is dropped and whose
 evaluation does nothing else), `tier` (a function `olang check --tier`
-finds the bytecode tier refuses), and `all`. A
+finds the bytecode tier refuses), `pattern` (a struct pattern that takes
+a struct of another declared type, which it does since a struct pattern
+compares fields and not the type's name: a `Circle { r }` arm before a
+`Ring { r, inner }` one, or `let Coord { x, y } = p` for a `Point`), and `all`. A
 promoted finding fails `olang check` and shows as an error in the
 editor, and its message says which block promoted it.
 

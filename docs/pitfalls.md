@@ -196,6 +196,13 @@ Two related equality quirks: struct equality includes the type name, so a
 `1 == 1.0` is `true`, `[1] == [1.0]` is `false` (a structural compare
 treats an int element and a float element as different).
 
+A struct *pattern* is the other way round: it compares fields and not
+the type's name, so `Circle { r }` matches a `Ring` that has an `r`, and
+a `Ring { r, inner }` arm after it never runs. Put the arm with more
+fields first, or test the type in a guard
+(`Circle { r } if typeof(s) == "Circle"`); `olang check` warns (class
+`pattern`) where it can see a pattern take another declared type.
+
 ## Closures capture by value, at creation
 
 A lambda snapshots the *values* of the local variables it uses when it
