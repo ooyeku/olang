@@ -7,6 +7,50 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- **`olang check` says a `use` whose module would not load.** A file
+  that imported a module that does not parse, or listed a name the
+  module does not share (`use calc { add, sub }` with `sub` private),
+  was called clean, and the run stopped at that `use` ("Failed to parse
+  module", "Cannot find 'sub' in calc"). The checker now loads what the
+  run loads: the module's text parsed as the run parses it, and each
+  listed name looked up in what its shares export, with the nearest
+  name when one is close. A `share let` with a pattern
+  (`share let (lo, hi) = …`) exports none of its names, and the message
+  says so. The language server reports the same.
+- **Rename in the language server keeps a pattern's field, and renames
+  a parameter's named arguments.** Renaming a name a field shorthand
+  binds (`let { x } = o`, `fn f({ a, b })`, `Point { x }`, a match
+  arm's `{ kind }`) wrote `{ y }`, a pattern reading a field the value
+  does not have; it now writes `{ x: y }`. Renaming a function's
+  parameter left its calls' named arguments (`area(w: 2)`) naming a
+  parameter no longer there; they are renamed with it, and references
+  and highlights find them, from the declaration or from the key.
+  `meta.rename` keeps a shorthand's field the same way.
+- **Tight integer loops run at their 0.79 times again.** Since
+  1.0.0-rc.8 every compiled loop polls the stop flag at each back edge
+  (so a budget begun after the code was compiled stops it), and each
+  poll rebuilt the flag's 64-bit address as a constant, four
+  instructions on arm64 before the load. The cross-language collatz
+  went from 49 ms (0.79) to 66 ms (1.0.0) on an Apple M5. The address
+  is now loaded once when the function is entered; the poll is a load
+  and a branch. On x86-64 Linux the poll cost collatz about 12% and now
+  costs nothing measurable.
+- **`olang check` warns where a struct pattern takes another type.** A
+  struct pattern compares fields and not its type's name, so in
+  `match s { Circle { r } => …, Ring { r, inner } => … }` the `Circle`
+  arm took every `Ring` and the `Ring` arm never ran. Comparing the name
+  would change what a 1.x program observes, so it stays proposed for
+  2.0.0; the checker now warns (class `pattern`, which
+  `[check] promote` takes) at an unguarded arm that takes a later arm's
+  type, and at a `let` or arm naming another declared struct than the
+  value's known type. language.md's pattern table and pitfalls.md say
+  it, with the guard that tests the type (`if typeof(s) == "Circle"`).
+- **`olang check` warns when two `use`s bind one namespace** (OL-590).
+  `use core.search {}` then `use face.search {}` bound one `search`,
+  the later winning, with nothing said.
+
 ## [1.1.1] - 2026-12-03
 
 ### Fixed
