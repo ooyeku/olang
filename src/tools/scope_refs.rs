@@ -30,6 +30,14 @@ struct Occ {
     binding: Option<usize>,
     /// This place binds the name (a declaration, a parameter, a pattern).
     def: bool,
+    /// A pattern's field shorthand (`{ x }`, `Point { x }`): the place is
+    /// the field's key as well as the name, so a rename keeps the key
+    /// (`{ x: y }`).
+    shorthand: bool,
+    /// A named argument's key (`area(w: 2)`), read as the parameter it
+    /// names: a rename of the parameter renames it; it is no name the
+    /// program reads (`names` leaves it out).
+    key: bool,
 }
 
 /// What a name at a place reads.
@@ -43,6 +51,9 @@ pub struct Resolved {
     pub top_level: bool,
     /// Bound in this program (a parameter, a `let`, a function, an import).
     pub bound: bool,
+    /// The places among `places` that are a pattern's field shorthand
+    /// (`let { x } = o`): renamed, each keeps its field (`{ x: y }`).
+    pub shorthands: Vec<(u32, usize, usize)>,
 }
 
 struct Walker<'a> {
@@ -57,6 +68,14 @@ struct Walker<'a> {
     pending: Vec<usize>,
     /// Inside a function's (or a lambda's) body.
     deferred: u32,
+    /// Each declared function's parameters by binding: its own binding,
+    /// and each parameter's name and binding.
+    params_of: HashMap<usize, Vec<(String, usize)>>,
+    /// Named arguments' keys: the key's place and name, and the place
+    /// (in `occs`) of the name called.
+    named: Vec<(usize, usize, String, usize)>,
+    /// The next pattern name bound is a field's shorthand.
+    in_shorthand: bool,
 }
 
 impl<'a> Walker<'a> {
@@ -78,6 +97,8 @@ impl<'a> Walker<'a> {
             name: name.to_string(),
             binding: Some(id),
             def: true,
+            shorthand: std::mem::take(&mut self.in_shorthand),
+            key: false,
         });
     }
 
@@ -98,6 +119,8 @@ impl<'a> Walker<'a> {
             name,
             binding,
             def: false,
+            shorthand: false,
+            key: false,
         });
     }
 
@@ -272,6 +295,46 @@ impl<'a> Walker<'a> {
                 }
             }
             Rule::identifier => self.use_name(&p),
+            // `f(w: 2)`: the key names `f`'s parameter
+            Rule::call_expr => {
+                let mut callee = None;
+                for (i, c) in p.into_inner().enumerate() {
+                    if i == 0 {
+                        let mut inner = c.clone().into_inner();
+                        if c.as_rule() == Rule::primary
+                            && let (Some(id), None) = (inner.next(), inner.next())
+                            && id.as_rule() == Rule::identifier
+                        {
+                            callee = Some(self.occs.len());
+                        }
+                        self.walk(c);
+                        continue;
+                    }
+                    if c.as_rule() == Rule::function_call
+                        && let Some(at) = callee.take()
+                    {
+                        for arg in c.clone().into_inner().flat_map(|l| l.into_inner()) {
+                            let Some(named) = arg.into_inner().next() else {
+                                continue;
+                            };
+                            if named.as_rule() != Rule::named_arg {
+                                continue;
+                            }
+                            if let Some(k) = named.into_inner().next() {
+                                let span = k.as_span();
+                                self.named.push((
+                                    self.base + span.start(),
+                                    self.base + span.end(),
+                                    k.as_str().to_string(),
+                                    at,
+                                ));
+                            }
+                        }
+                    }
+                    callee = None;
+                    self.walk(c);
+                }
+            }
             // a key, never a name read
             Rule::named_arg | Rule::field_value => {
                 for c in p.into_inner() {
@@ -339,15 +402,43 @@ impl<'a> Walker<'a> {
                     name: n.to_string(),
                     binding: Some(id),
                     def: true,
+                    shorthand: false,
+                    key: false,
                 }),
                 None => self.bind(n, span.start(), span.end()),
             }
         }
+        // the function's binding, for the named arguments of its calls
+        let own = kids
+            .iter()
+            .find(|c| c.as_rule() == Rule::identifier)
+            .and_then(|n| self.scopes.last().and_then(|s| s.get(n.as_str())).copied());
         self.push();
         self.deferred += 1;
         for c in kids {
             match c.as_rule() {
-                Rule::param_list => self.params(c),
+                Rule::param_list => {
+                    let from = self.occs.len();
+                    self.params(c.clone());
+                    if let Some(f) = own {
+                        // a parameter named by itself (not a pattern's names)
+                        let names: Vec<String> = c
+                            .into_inner()
+                            .filter(|p| p.as_rule() == Rule::parameter)
+                            .filter_map(|p| {
+                                let first = p.into_inner().next()?;
+                                (first.as_rule() == Rule::identifier)
+                                    .then(|| first.as_str().to_string())
+                            })
+                            .collect();
+                        let params: Vec<(String, usize)> = self.occs[from..]
+                            .iter()
+                            .filter(|o| o.def && names.contains(&o.name))
+                            .filter_map(|o| Some((o.name.clone(), o.binding?)))
+                            .collect();
+                        self.params_of.insert(f, params);
+                    }
+                }
                 Rule::expr | Rule::block => self.walk(c),
                 _ => {}
             }
@@ -406,7 +497,11 @@ impl<'a> Walker<'a> {
             Rule::struct_pattern_field => {
                 let kids: Vec<Pair<Rule>> = p.into_inner().collect();
                 match kids.as_slice() {
-                    [one] => self.pattern(one.clone()),
+                    [one] => {
+                        self.in_shorthand = one.as_rule() == Rule::identifier;
+                        self.pattern(one.clone());
+                        self.in_shorthand = false;
+                    }
                     [_, rest @ ..] => {
                         for c in rest {
                             self.pattern(c.clone());
@@ -509,6 +604,9 @@ fn occurrences(src: &str) -> Option<(Vec<Occ>, Binds)> {
         scopes: vec![HashMap::new()],
         pending: Vec::new(),
         deferred: 0,
+        params_of: HashMap::new(),
+        named: Vec::new(),
+        in_shorthand: false,
     };
     w.walk(program);
     // a body's name the module binds later is the module's
@@ -518,6 +616,26 @@ fn occurrences(src: &str) -> Option<(Vec<Occ>, Binds)> {
             w.occs[i].binding = Some(*id);
         }
     }
+    // a named argument's key: the parameter of the function called
+    for (start, end, name, at) in std::mem::take(&mut w.named) {
+        let param = w.occs[at]
+            .binding
+            .and_then(|f| w.params_of.get(&f))
+            .and_then(|ps| ps.iter().find(|(n, _)| *n == name))
+            .map(|(_, b)| *b);
+        if let Some(b) = param {
+            w.occs.push(Occ {
+                start,
+                end,
+                name,
+                binding: Some(b),
+                def: false,
+                shorthand: false,
+                key: true,
+            });
+        }
+    }
+    w.occs.sort_by_key(|o| o.start);
     let _ = w.src;
     Some((w.occs, w.binds))
 }
@@ -594,6 +712,7 @@ pub fn names(src: &str) -> Option<Vec<NameRef>> {
     }
     Some(
         occs.iter()
+            .filter(|o| !o.key)
             .map(|o| NameRef {
                 name: o.name.clone(),
                 start: o.start,
@@ -607,22 +726,23 @@ pub fn names(src: &str) -> Option<Vec<NameRef>> {
 }
 
 fn resolved(src: &str, occs: &[Occ], binds: &[(String, bool)], hit: &Occ) -> Resolved {
-    let places = occs
+    let same: Vec<&Occ> = occs
         .iter()
         .filter(|o| match hit.binding {
             Some(b) => o.binding == Some(b),
             None => o.binding.is_none() && o.name == hit.name,
         })
-        .map(|o| {
-            let (l, c) = place_of(src, o.start);
-            (l, c, c + o.name.chars().count())
-        })
         .collect();
+    let place = |o: &&Occ| {
+        let (l, c) = place_of(src, o.start);
+        (l, c, c + o.name.chars().count())
+    };
     Resolved {
         name: hit.name.clone(),
-        places,
+        places: same.iter().map(place).collect(),
         top_level: hit.binding.is_none_or(|b| binds[b].1),
         bound: hit.binding.is_some(),
+        shorthands: same.iter().filter(|o| o.shorthand).map(place).collect(),
     }
 }
 
