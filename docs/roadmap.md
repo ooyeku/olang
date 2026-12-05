@@ -54,7 +54,7 @@ it.
 
 | Release | Planned | What it is for |
 |---|---|---|
-| 1.2.0 | 1 January 2027 | `pg`, a PostgreSQL client; `http` requests pinned by `pin_sha256`. Field shorthand, `+=` and slices. The fixes planned for 1.1.2: `olang check` passing code that then fails to load, rename in the language server, tight integer loops back to their earlier times, a struct pattern that takes another declared type, two `use m {}` namespaces that collide |
+| 1.2.0 | 1 January 2027 | `pg`, a PostgreSQL client; `http` requests pinned by `pin_sha256`. Field shorthand, `+=` and slices; `let ... else`, `is` and `defer`. The fixes planned for 1.1.2: `olang check` passing code that then fails to load, rename in the language server, tight integer loops back to their earlier times, a struct pattern that takes another declared type, two `use m {}` namespaces that collide |
 | 1.2.1 | 8 January 2027 | Fixes found in 1.2.0's first week |
 | 1.2.2 | 1 February 2027 | Cancellation and timing; `olang test` over many files |
 | 1.2.3 | 1 March 2027 | Copies and slow paths on the compiled tiers |
@@ -232,6 +232,9 @@ for.
 | `[olang]` Field shorthand in record literals, `{ holes }` for `{ holes: holes }` | patterns and parameters take it already; a literal refuses it (OL-592). From [Writing idiomatic olang](idioms.md) | 1.2.0 |
 | `[olang]` An update form for nested record fields, and enum cases with named fields | `{ ...m, view: { ...m.view, top: 0 } }` is today's nested update; a case with more than a few fields falls back to a record (OL-307, OL-313) | 2.0.0; named enum fields 1.4.0 |
 | `[olang]` String-prefix patterns in `match`, a placeholder in pipes, slices, `+=` | dispatch on a tag's prefix is a guard on every arm today (OL-292, OL-310, OL-309, OL-311) | slices and `+=` 1.2.0; patterns 1.5.0; the placeholder after 2.0 |
+| `[olang]` `let ... else`, a binding that leaves when its pattern does not match | `let Ok(port) = str.parse_int(s) else => return Err("bad port")` is a two-arm `match` today | 1.2.0 |
+| `[olang]` `is`, a pattern test that answers a Bool | `e is { kind: "error" }` is a `match` with a `true` arm and a `_ => false` arm today, or a helper such as `is_ok` | 1.2.0 |
+| `[olang]` `defer`, cleanup that runs when its block is left | a block that opens a connection closes it before each `?` and `return` by hand today; to be the same on the interpreter, bytecode and native tiers and inside `spawn` | 1.2.0 |
 | `[olang]` Module aliases | `use m as x` is refused, so `core.search` and `face.search` cannot both be reached by namespace in one file (OL-312; `olang check` warns at the collision) | 1.4.0 |
 | `[tooling]` `olang fix records`, and an `olang fmt` that re-wraps at a width | olang's `tools/idioms/fix.ol` does the records rewrite today; fmt does not re-wrap (OL-588, OL-589) | 1.3.0 |
 
