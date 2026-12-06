@@ -137,7 +137,7 @@ impl<'a> Args<'a> {
 
     fn param(&self, i: usize) -> String {
         match self.params.get(i) {
-            Some(p) => (*p).to_string(),
+            Some(p) => p.trim_end_matches('?').to_string(),
             None => format!("argument {}", i + 1),
         }
     }
@@ -192,14 +192,30 @@ pub type ExtFn = Arc<dyn Fn(&Ctx, &Args) -> Result<ExtValue, Raise> + Send + Syn
 #[derive(Clone)]
 pub struct Func {
     pub name: &'static str,
-    /// Parameter names, for errors, `:help` and named arguments. The
-    /// count is the function's arity.
+    /// Parameter names, for errors and `:help`. A name ending in `?`
+    /// (`"quality?"`) may be left out of a call, and is `()` when it is;
+    /// only trailing parameters can be.
     pub params: &'static [&'static str],
     /// The capabilities it uses, beside the module's own.
     pub caps: Vec<Cap>,
     /// One line for `:help`.
     pub doc: &'static str,
     pub call: ExtFn,
+}
+
+impl Func {
+    /// The fewest arguments a call takes.
+    pub fn required(&self) -> usize {
+        self.params.iter().filter(|p| !p.ends_with('?')).count()
+    }
+
+    /// The `i`th parameter's name, without its `?`.
+    pub fn param_name(&self, i: usize) -> &'static str {
+        self.params
+            .get(i)
+            .map(|p| p.trim_end_matches('?'))
+            .unwrap_or("an argument")
+    }
 }
 
 /// An olang module written in Rust.

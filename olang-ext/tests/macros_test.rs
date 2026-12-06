@@ -95,6 +95,9 @@ fn the_module_has_its_name_doc_caps_types_and_public_functions() {
     let half = m.find("half").unwrap();
     assert_eq!(half.params, ["n"]); // the context is not a parameter
     assert_eq!(half.doc, "Raise on a bad argument.");
+    let bump = m.find("bump").unwrap();
+    assert_eq!(bump.params, ["c", "by?"]); // a trailing Option may be left out
+    assert_eq!(bump.required(), 1);
     let fetch = m.find("fetch").unwrap();
     assert_eq!(fetch.params, ["url"]);
     assert_eq!(m.caps_of(fetch), vec![Cap::FsRead, Cap::Net]);

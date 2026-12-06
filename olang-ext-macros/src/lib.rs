@@ -278,7 +278,8 @@ fn expand_fn(f: &ItemFn, caps: &[LitStr]) -> syn::Result<(TokenStream2, TokenStr
     let doc = LitStr::new(&first_doc_line(&f.attrs), fname.span());
     let caps = cap_tokens(caps)?;
 
-    let mut params = Vec::new();
+    let mut params: Vec<LitStr> = Vec::new();
+    let mut optional: Vec<bool> = Vec::new();
     let mut lets = Vec::new();
     let mut call_args = Vec::new();
     let mut index = 0usize;
@@ -301,6 +302,7 @@ fn expand_fn(f: &ItemFn, caps: &[LitStr]) -> syn::Result<(TokenStream2, TokenStr
             _ => format!("arg{}", index + 1),
         };
         params.push(LitStr::new(&pname, pt.span()));
+        optional.push(is_named(&pt.ty, "Option"));
         let i = index;
         index += 1;
         match &*pt.ty {
@@ -331,6 +333,15 @@ fn expand_fn(f: &ItemFn, caps: &[LitStr]) -> syn::Result<(TokenStream2, TokenStr
                 lets.push(quote!(let #var: #ty = __args.get(#i)?;));
                 call_args.push(quote!(#var));
             }
+        }
+    }
+
+    // trailing `Option` parameters may be left out of a call (`name?`)
+    let mut trailing = true;
+    for k in (0..params.len()).rev() {
+        trailing &= optional[k];
+        if trailing {
+            params[k] = LitStr::new(&format!("{}?", params[k].value()), params[k].span());
         }
     }
 

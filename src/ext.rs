@@ -198,7 +198,8 @@ impl OvmModule for Adapter {
                 f.name.to_string(),
                 Value::Builtin(BuiltinFunction {
                     name: format!("{}.{}", m.name, f.name),
-                    arity: f.params.len(),
+                    // the fewest arguments a call takes, as the stdlib's
+                    arity: f.required(),
                 }),
             );
         }
@@ -217,21 +218,25 @@ impl OvmModule for Adapter {
             return Err(format!("{} has no function {func}", m.name));
         };
         let full = self.0.full_names[f.name];
-        if args.len() != f.params.len() {
+        let (least, most) = (f.required(), f.params.len());
+        if args.len() < least || args.len() > most {
+            let n = if least == most {
+                format!("{most}")
+            } else {
+                format!("{least} to {most}")
+            };
             return Err(format!(
-                "{full} takes {} argument{}, got {}",
-                f.params.len(),
-                if f.params.len() == 1 { "" } else { "s" },
+                "{full} takes {n} argument{}, got {}",
+                if most == 1 { "" } else { "s" },
                 args.len()
             ));
         }
-        let mut values = Vec::with_capacity(args.len());
+        let mut values = Vec::with_capacity(most);
         for (i, a) in args.iter().enumerate() {
-            values.push(to_ext(a).map_err(|what| {
-                let p = f.params.get(i).copied().unwrap_or("an argument");
-                format!("{full}: {p} {what}")
-            })?);
+            values.push(to_ext(a).map_err(|what| format!("{full}: {} {what}", f.param_name(i)))?);
         }
+        // a parameter left out is ()
+        values.resize(most, ExtValue::Unit);
         let cx = Ctx::new(full, crate::interrupt::should_stop);
         let a = Args::new(full, f.params, &values);
         match (f.call)(&cx, &a) {
