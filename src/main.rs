@@ -425,8 +425,8 @@ enum Commands {
         #[arg(short, long)]
         verbose: bool,
         /// How many test files run at once, each in a process of its own
-        /// (default: one per core; 1 runs them one after another in this
-        /// process)
+        /// (default: two for every three cores; 1 runs them one after
+        /// another in this process)
         #[arg(short, long, value_name = "N")]
         jobs: Option<usize>,
     },

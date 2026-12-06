@@ -22,6 +22,7 @@ pub mod rename_across; // a shared name renamed in every file that imports it
 pub mod scope_refs; // a name's places by its binding: references and rename
 pub mod semantic; // the language server's semantic tokens
 pub mod test_events; // `olang test --format json` — the runner's events for an editor
+pub mod test_plan; // what `olang test` plans a run of several processes by
 pub mod test_runner;
 
 use std::path::{Path, PathBuf};

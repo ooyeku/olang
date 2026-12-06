@@ -158,10 +158,12 @@ fn test_runner_holds_output_and_shows_it_only_under_failures() {
 }
 
 /// Files in processes of their own agree with one process on what passed
-/// and what failed, and say them in the files' order.
+/// and what failed, and say them in the files' order, also once the run
+/// has the files' times from the last and starts the longest first.
 #[test]
 fn test_runner_jobs_agree_with_one_process() {
     let dir = fixture_dir("jobs_agree");
+    let home = fixture_dir("jobs_agree_home");
     for i in 0..6 {
         let red = if i % 2 == 0 {
             "assert_eq(1, 2)"
@@ -183,6 +185,7 @@ fn test_runner_jobs_agree_with_one_process() {
         let out = olang()
             .args(["test", "--jobs", jobs])
             .arg(&dir)
+            .env("OLANG_HOME", &home)
             .output()
             .expect("run");
         let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
@@ -203,7 +206,13 @@ fn test_runner_jobs_agree_with_one_process() {
     assert_eq!(one.0, Some(1));
     assert_eq!(one.1.trim(), "9 passed, 4 failed", "{one:?}");
     assert_eq!(one, many);
+    let times = std::fs::read_dir(home.join("state").join("test-times"))
+        .map(|d| d.count())
+        .unwrap_or(0);
+    assert_eq!(times, 1, "the run keeps its files' times");
+    assert_eq!(one, totals("3"), "a run planned from the last one's times");
     let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&home);
 }
 
 /// A file whose process runs past the limit fails, with what it printed,

@@ -15,13 +15,15 @@
 //! it comes.
 //!
 //! When more than one file has blocks, each file runs in an `olang test`
-//! process of its own, `--jobs` at a time (one per core by default): the
-//! child writes its results to a file the parent names (`CHILD_REPORT`),
-//! and everything it prints goes to a log the parent reads once it ends.
-//! The parent reports the files in their order, whatever order they end
-//! in. `--jobs 1`, `--coverage` and `--format json` run every file in this
-//! process, one after another.
+//! process of its own, `--jobs` at a time (two for every three cores by
+//! default), the longest first by what each took last time
+//! (`super::test_plan`): the child writes its results to a file the
+//! parent names (`CHILD_REPORT`), and everything it prints goes to a log
+//! the parent reads once it ends. The parent reports the files in their
+//! order, whatever order they end in. `--jobs 1`, `--coverage` and
+//! `--format json` run every file in this process, one after another.
 
+use super::test_plan::Timings;
 use crate::ast::Statement;
 use crate::interpreter::TestOutcome;
 use crate::{Interpreter, Parser};
@@ -73,6 +75,9 @@ const CHILD_OWN_BLOCKS: &str = "OLANG_TEST_CHILD_OWN_BLOCKS";
 /// Seconds a file's process may run before it is stopped and its file
 /// failed (`0`: no limit).
 const FILE_TIMEOUT: &str = "OLANG_TEST_TIMEOUT";
+/// Below this much free memory no more files' processes start until one
+/// ends.
+const MEMORY_FLOOR: u64 = 1 << 30;
 const DEFAULT_FILE_TIMEOUT_SECONDS: u64 = 900;
 
 /// The project a file belongs to — its package root, canonical; None
@@ -143,6 +148,20 @@ fn only_matches(program: &crate::ast::Program, only: Option<&str>) -> bool {
             .iter()
             .any(|s| matches!(s.unwrapped(), Statement::TestDecl(t) if t.name.contains(only)))
     })
+}
+
+/// Where the timings of the run's project are kept: by the package root
+/// above `path`, or the folder itself outside any package.
+fn timings_path(path: &Path) -> Option<PathBuf> {
+    let abs = path.canonicalize().ok()?;
+    let root = crate::pkg::manifest::Manifest::find_root(&abs).unwrap_or_else(|| {
+        if abs.is_dir() {
+            abs.clone()
+        } else {
+            abs.parent().map(Path::to_path_buf).unwrap_or(abs.clone())
+        }
+    });
+    Timings::path_for(&root)
 }
 
 pub fn run(path: &Path, coverage: bool, show_missing: bool) -> i32 {
@@ -770,6 +789,7 @@ pub fn run_paths(paths: &[PathBuf], coverage: bool, show_missing: bool, options:
                     jobs,
                     options,
                     &mut human,
+                    timings_path(path).as_deref(),
                 );
                 return match ran {
                     Ok((test_files, files_ran)) => human.finish(&RunEnd {
@@ -784,6 +804,10 @@ pub fn run_paths(paths: &[PathBuf], coverage: bool, show_missing: bool, options:
             }
         }
     }
+
+    // What each file takes, kept for the next run's plan.
+    let timings_at = (!coverage && !json).then(|| timings_path(path)).flatten();
+    let mut this_run = Timings::default();
 
     for file in &files {
         let program = match parsed.remove(file).or_else(|| read_program(&parser, file)) {
@@ -842,9 +866,11 @@ pub fn run_paths(paths: &[PathBuf], coverage: bool, show_missing: bool, options:
             human.heading(file);
         }
         let hold = !json && !verbose;
+        let canonical = file.canonicalize().ok();
         if hold {
             crate::stdio::capture_begin(None);
         }
+        let file_started = crate::clock::Instant::now();
         let executed = execute_file(
             file,
             program,
@@ -854,6 +880,13 @@ pub fn run_paths(paths: &[PathBuf], coverage: bool, show_missing: bool, options:
             coverage,
         );
         let output = hold.then(|| held_text(crate::stdio::capture_end()));
+        let took = file_started.elapsed().as_secs_f64() * 1000.0;
+        if let Some(c) = canonical
+            && timings_at.is_some()
+            && options.only.is_none()
+        {
+            this_run.files.insert(c, took);
+        }
         if !executed.results.is_empty() || executed.run_error.is_some() {
             files_ran += 1;
         }
@@ -904,6 +937,11 @@ pub fn run_paths(paths: &[PathBuf], coverage: bool, show_missing: bool, options:
             );
         }
     }
+    if let Some(at) = &timings_at
+        && !this_run.files.is_empty()
+    {
+        this_run.merge_into(at);
+    }
 
     let elapsed = started.elapsed().as_millis();
     if json {
@@ -946,11 +984,15 @@ mod processes {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::{Duration, Instant};
 
-    /// One job a core.
+    /// Two jobs for every three cores. A test file is seldom one thread
+    /// (the runtime's, and what the tests start), so a job a core
+    /// oversubscribes the machine: Studio's suite took about 70 s at 18
+    /// jobs on 18 cores and about 60 s at 12.
     pub(super) fn default_jobs() -> usize {
-        std::thread::available_parallelism()
+        let cores = std::thread::available_parallelism()
             .map(|n| n.get())
-            .unwrap_or(1)
+            .unwrap_or(1);
+        (cores * 2).div_ceil(3).max(1)
     }
 
     /// A file's own process: run the one file in this process and write
@@ -996,10 +1038,12 @@ mod processes {
         started: Instant,
     }
 
-    /// Run the files with blocks a process each, `jobs` at a time, and
-    /// report them through `human` in the files' order. Answers the test
-    /// files and the files whose blocks ran, or the exit code of a run
-    /// that was interrupted.
+    /// Run the files with blocks a process each, `jobs` at a time, the
+    /// longest first (by what each took last time), and report them
+    /// through `human` in the files' order. Answers the test files and
+    /// the files whose blocks ran, or the exit code of a run that was
+    /// interrupted.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn run_files(
         files: &[PathBuf],
         parsed: &mut HashMap<PathBuf, Result<crate::ast::Program, String>>,
@@ -1008,6 +1052,7 @@ mod processes {
         jobs: usize,
         options: &Options,
         human: &mut Human,
+        timings_at: Option<&Path>,
     ) -> Result<(usize, usize), i32> {
         // What the report says, in the files' order: a parse error now, a
         // file's results once its process ends.
@@ -1034,6 +1079,19 @@ mod processes {
                 }
             }
         }
+        // What each file took last time: the order to start them in (the
+        // longest first, so none is left running alone at the end).
+        let kept = timings_at.map(Timings::read).unwrap_or_default();
+        let expected: Vec<Option<f64>> = job_files
+            .iter()
+            .map(|f| {
+                f.canonicalize()
+                    .ok()
+                    .and_then(|c| kept.files.get(&c).copied())
+            })
+            .collect();
+        let start_order = super::super::test_plan::longest_first(&expected);
+        let mut this_run = Timings::default();
 
         let scratch = std::env::temp_dir().join(format!(
             "olang-test-{}-{}",
@@ -1113,14 +1171,23 @@ mod processes {
         let mut module_blocks: HashSet<(String, String)> = HashSet::new();
         loop {
             while running.len() < jobs && next < job_files.len() {
-                match spawn(next) {
+                // Memory is short: start no more until some end (one
+                // always runs).
+                if !running.is_empty()
+                    && super::super::test_plan::available_memory()
+                        .is_some_and(|free| free < MEMORY_FLOOR)
+                {
+                    break;
+                }
+                let job = start_order[next];
+                match spawn(job) {
                     Ok(child) => running.push(Running {
-                        job: next,
+                        job,
                         child,
                         started: Instant::now(),
                     }),
                     Err(e) => {
-                        done[next] = Some((
+                        done[job] = Some((
                             FileRun::failed(format!("could not start the file's process: {}", e)),
                             String::new(),
                         ))
@@ -1152,7 +1219,9 @@ mod processes {
                     i += 1;
                     continue;
                 };
-                let job = running.swap_remove(i).job;
+                let ended = running.swap_remove(i);
+                let job = ended.job;
+                let took = ended.started.elapsed().as_secs_f64() * 1000.0;
                 let output = std::fs::read(log_of(job))
                     .map(|b| String::from_utf8_lossy(&b).into_owned())
                     .unwrap_or_default();
@@ -1171,6 +1240,14 @@ mod processes {
                         status
                     )),
                 };
+                // what a file took, kept for the next run's plan (not
+                // under --only, whose files run only some of their blocks)
+                if options.only.is_none()
+                    && run.ran()
+                    && let Ok(canonical) = job_files[job].canonicalize()
+                {
+                    this_run.files.insert(canonical, took);
+                }
                 done[job] = Some((run, output));
             }
 
@@ -1206,6 +1283,11 @@ mod processes {
             std::thread::sleep(Duration::from_millis(10));
         }
         let _ = std::fs::remove_dir_all(&scratch);
+        if let Some(at) = timings_at
+            && !this_run.files.is_empty()
+        {
+            this_run.merge_into(at);
+        }
         Ok((test_files, files_ran))
     }
 

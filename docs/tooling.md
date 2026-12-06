@@ -156,7 +156,7 @@ olang test lib/calc.ol tests/calc_test.ol   # several files (or directories) in 
 olang test --format json tests/            # the run as line-delimited events, for an editor
 olang test tests/ --seeds 50   # a block that runs simulated worlds tries 50 seeds (default 3)
 olang test --verbose    # every block as it runs, and what the files print as they print it
-olang test --jobs 4     # four files at a time (default: one per core; --jobs 1, one after another)
+olang test --jobs 4     # four files at a time (default: two for every three cores; --jobs 1, one after another)
 ```
 
 A *test file* is any `.ol` file containing a top-level `test "name" { ... }`
@@ -277,13 +277,19 @@ computing the double of 21
 
 When more than one file has blocks to run, each file runs in an `olang
 test` process of its own, several at once: `--jobs N` (`-j N`) at a
-time, one per core by default. The report still comes in the files'
-order, whatever order they end in; with `--verbose` a file's output
-comes as one piece under its name, above its blocks. A file's process
-that crashes, or runs past 15 minutes (`OLANG_TEST_TIMEOUT`, in seconds;
-`0` for no limit), fails that file, with what it printed. Ctrl-C stops
-them all. `--jobs 1` runs every file in the one process, one after
-another, as do `--coverage` and `--format json`.
+time, two for every three cores by default (a test file seldom runs on
+one thread, so a job a core only crowds the machine). The longest files
+start first, by what each took the last time the project's tests ran
+(kept in `~/.olang/state/test-times/`, a file a project), so a slow file
+is not left running alone at the end; the first run, and a file not
+seen before, go in the files' order. While the machine is short of
+memory, no new file starts until one ends. The report still comes in
+the files' order, whatever order they end in; with `--verbose` a file's
+output comes as one piece under its name, above its blocks. A file's
+process that crashes, or runs past 15 minutes (`OLANG_TEST_TIMEOUT`, in
+seconds; `0` for no limit), fails that file, with what it printed.
+Ctrl-C stops them all. `--jobs 1` runs every file in the one process,
+one after another, as do `--coverage` and `--format json`.
 
 The exit code is non-zero when anything fails — `olang test` slots directly
 into CI. A run that finds no test block passes; `--fail-if-none` makes
