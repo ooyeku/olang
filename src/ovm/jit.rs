@@ -407,6 +407,62 @@ struct JittedFn {
     _bytecode: Arc<CompiledBytecode>,
 }
 
+/// The JIT's slots by function id, in pages of `SlotTable::PAGE`.
+///
+/// Function ids come from one process-wide counter, and every compile
+/// takes new ones: each file `olang test` runs in its process compiles
+/// its modules again (about 2,000 ids a file), and a server compiles
+/// lambdas per request. A flat table indexed by id grew to the counter's
+/// high-water in every VM that compiled anything, so a task's VM late in
+/// a long run allocated, zeroed, scanned and freed megabytes of empty
+/// slots. Only the pages that hold a slot are allocated here; an id on a
+/// missing page reads as an absent slot, as an id past the end of the
+/// flat table did.
+struct SlotTable {
+    pages: Vec<Option<Box<[Option<Slot>]>>>,
+}
+
+impl SlotTable {
+    const PAGE: usize = 256;
+
+    fn new() -> Self {
+        SlotTable { pages: Vec::new() }
+    }
+
+    #[inline]
+    fn get(&self, idx: usize) -> Option<&Option<Slot>> {
+        self.pages
+            .get(idx / Self::PAGE)?
+            .as_ref()
+            .map(|page| &page[idx % Self::PAGE])
+    }
+
+    #[inline]
+    fn get_mut(&mut self, idx: usize) -> Option<&mut Option<Slot>> {
+        self.pages
+            .get_mut(idx / Self::PAGE)?
+            .as_mut()
+            .map(|page| &mut page[idx % Self::PAGE])
+    }
+
+    /// The slot for `idx`, its page made if it has none.
+    fn slot_mut(&mut self, idx: usize) -> &mut Option<Slot> {
+        let page = idx / Self::PAGE;
+        if self.pages.len() <= page {
+            self.pages.resize_with(page + 1, || None);
+        }
+        let page = self.pages[page].get_or_insert_with(|| (0..Self::PAGE).map(|_| None).collect());
+        &mut page[idx % Self::PAGE]
+    }
+
+    fn iter_mut(&mut self) -> impl Iterator<Item = &mut Option<Slot>> {
+        self.pages
+            .iter_mut()
+            .flatten()
+            .flat_map(|page| page.iter_mut())
+    }
+}
+
 enum Slot {
     /// Whitelist passed at registration; compiles on first call with the
     /// argument kinds that call observes.
@@ -422,7 +478,7 @@ enum Slot {
 /// pointers stay valid until the module (and thus the VM) drops.
 pub struct JitCache {
     module: Option<JITModule>,
-    table: Vec<Option<Slot>>,
+    table: SlotTable,
     /// Native calls per function id — the warm-start profile's evidence
     /// that a specialization is worth replaying next run.
     per_fn_calls: Vec<u64>,
@@ -1724,7 +1780,7 @@ impl JitCache {
     pub fn new() -> Self {
         Self {
             module: None,
-            table: Vec::new(),
+            table: SlotTable::new(),
             shadowed: im::HashSet::new(),
             boundary_skip: Vec::new(),
             scratch: ScratchCtx::default(),
@@ -1852,10 +1908,7 @@ impl JitCache {
             // slot per id sized every worker's table to the global
             // high-water — a hundred bytes per lambda anyone ever compiled.
             // An absent slot already reads as "not native".
-            if self.table.len() <= idx {
-                self.table.resize_with(idx + 1, || None);
-            }
-            self.table[idx] = Some(Slot::Pending);
+            *self.table.slot_mut(idx) = Some(Slot::Pending);
             if boundary_unprofitable(bytecode) {
                 crate::tier_stats::note_native(
                     bytecode
@@ -2171,7 +2224,7 @@ impl JitCache {
             .specialize_group(func_id, bytecode, kinds, lookup, &shapes)
             .is_none()
         {
-            self.table[idx] = Some(Slot::Refused);
+            *self.table.slot_mut(idx) = Some(Slot::Refused);
         }
     }
 
@@ -2250,7 +2303,7 @@ impl JitCache {
                         bytecode.def_file.as_deref(),
                         "the native compiler refused it (type inference or code generation, on the argument kinds of its first call)",
                     );
-                    self.table[idx] = Some(Slot::Refused);
+                    *self.table.slot_mut(idx) = Some(Slot::Refused);
                     return None;
                 }
             }
@@ -3484,9 +3537,6 @@ impl JitCache {
             // long as the module (owned by this cache).
             let entry: NativeEntry = unsafe { std::mem::transmute(code) };
             let idx = plan.func_id.index();
-            if self.table.len() <= idx {
-                self.table.resize_with(idx + 1, || None);
-            }
             if jit_debug() {
                 eprintln!(
                     "[jit] fn#{} compiled to native for {:?}",
@@ -3519,7 +3569,7 @@ impl JitCache {
                 // code in the module.
                 Some(Slot::Ready(_)) => {}
                 _ => {
-                    self.table[idx] = Some(Slot::Ready(jf));
+                    *self.table.slot_mut(idx) = Some(Slot::Ready(jf));
                 }
             }
             self.compiled += 1;
