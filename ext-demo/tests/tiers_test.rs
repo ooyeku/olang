@@ -141,3 +141,47 @@ println(fastmath.dot([1.0], [2.0]))
         "false\ntrue\nstopped: over its time budget of 150 ms\n2.0\n"
     );
 }
+
+#[test]
+fn image_works_from_olang_with_methods_fields_bytes_and_optional_arguments() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir
+        .path()
+        .join("a.png")
+        .to_string_lossy()
+        .replace('\\', "/");
+    let src = format!(
+        r#"
+let img = image.new(40, 20, [255, 0, 0, 255])
+println(img)
+println(typeof(img))
+println(img.width)
+println(img.thumbnail(10, 10).height)
+println(img.crop(0, 0, 4, 2).rotate(90))
+println(img.grayscale().pixel(0, 0))
+let png = img.encode("png")
+println(typeof(png))
+println(unwrap(image.decode(png)) == img)
+println(img.encode("jpeg", 70) |> typeof)
+println(unwrap(img.save("{path}")))
+println(unwrap(image.open("{path}")) == img)
+println(image.decode(bytes.from_string("no")) |> is_err)
+println(attempt(() => img.resize(0, 1)))
+println(attempt(() => image.new(1)))
+"#
+    );
+    let out = both_tiers(&src);
+    assert_eq!(
+        out,
+        "Image(40x20)\nImage\n40\n5\nImage(2x4)\n[76, 76, 76, 255]\nBytes\ntrue\nBytes\n()\ntrue\ntrue\n\
+         Err(\"image.resize: width must be 1 to 65536, got 0\")\n\
+         Err(\"image.new takes 2 to 3 arguments, got 1\")\n"
+    );
+    // reading and writing files are fs's
+    let (ok, _, err) = run(&src, &["--deny", "fs"]);
+    assert!(!ok);
+    assert!(
+        err.contains("capability 'fs' denied: image.save requires it"),
+        "{err}"
+    );
+}

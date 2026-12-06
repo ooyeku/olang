@@ -2928,6 +2928,8 @@ dependencies = [
  "num-traits",
  "png",
  "tiff",
+ "zune-core 0.5.3",
+ "zune-jpeg 0.5.15",
 ]
 
 [[package]]
@@ -4256,6 +4258,7 @@ version = "1.2.0"
 dependencies = [
  "olang",
  "olang-ext",
+ "olang-image",
  "tempfile",
 ]
 
@@ -4266,6 +4269,14 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.119",
+]
+
+[[package]]
+name = "olang-image"
+version = "1.2.0"
+dependencies = [
+ "image",
+ "olang-ext",
 ]
 
 [[package]]

@@ -132,10 +132,16 @@ fn references(text: &str, modules: &[String]) -> BTreeSet<String> {
 /// Names the book mentions on purpose although they do not exist, each
 /// with its reason, so an accidental reference to a removed function can
 /// never hide among them.
-const DELIBERATELY_HYPOTHETICAL: &[(&str, &str)] = &[(
-    "math.pi",
-    "the missing member a module's error names (the constant is math.PI)",
-)];
+const DELIBERATELY_HYPOTHETICAL: &[(&str, &str)] = &[
+    (
+        "math.pi",
+        "the missing member a module's error names (the constant is math.PI)",
+    ),
+    (
+        "fs.read",
+        "a Rust extension's name for the fs capability at read level, not a function",
+    ),
+];
 
 /// What `reference` is, by `typeof`: in scope, after `use` of its module,
 /// or (for a collections short name) after `use collections { heap }`.

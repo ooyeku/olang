@@ -12,7 +12,7 @@ keywords = ["language", "repl", "interpreter", "functional"]
 categories = ["development-tools"]
 
 [workspace]
-members = [".", "otc", "playground", "olang-ods", "olang-ext", "olang-ext-macros", "ext-demo", "xtask"]
+members = [".", "otc", "playground", "olang-ods", "olang-ext", "olang-ext-macros", "extensions/image", "ext-demo", "xtask"]
 # Patched dependencies (see [patch.crates-io] below), not members.
 exclude = ["vendor"]
 

@@ -53,6 +53,7 @@ examples do what the text says they do.
 | [Packages and dependencies](packages.md) | Projects and `otc`: dependencies, your personal shelf of libraries, capabilities, and binaries that carry their own source. |
 | [Notebooks](notebooks.md) | Notebooks as plain Markdown files with olang cells that run, take parameters, and keep their output. |
 | [Writing fast olang](performance.md) | How to write code the fast engines like, how to see what they decided, and how olang measures up. |
+| [Rust extensions](extensions.md) | Adding modules written in Rust to a project: `[extensions]`, `olang ext build`, and writing one with `olang-ext`. |
 | [Editor support](editors.md) | Setting up VS Code, Zed or any other editor that speaks the language server protocol. |
 
 ### The browser

@@ -13,6 +13,7 @@ full = ["olang/full"]
 [dependencies]
 olang = { path = "..", default-features = false }
 olang-ext = { path = "../olang-ext" }
+olang-image = { path = "../extensions/image" }
 
 [[bin]]
 name = "olang-demo"

@@ -30,6 +30,7 @@ talk to ([Editor support](editors.md)).
 - [`olang bench`](#olang-bench)
 - [`olang profile`](#olang-profile)
 - [`olang build`](#olang-build)
+- [`olang ext`](#olang-ext)
 - [`olang doc`](#olang-doc)
 - [Notebooks: `.olmd`](#notebooks-olmd)
 - [The REPL](#the-repl)
@@ -63,6 +64,8 @@ talk to ([Editor support](editors.md)).
 | `olang fix units [path]` | Rewrite `to_int(math.floor(e))` (and `ceil`, `round`, `trunc`) as `math.floor(e)` |
 | `olang test [path]` | Discover and run `test` blocks; `--coverage` reports coverage |
 | `olang build <file>` | Compile to a self-contained executable; `-o OUT` names it; `--app` carries the program's modules, its dependencies', and their assets |
+| `olang ext build [path]` | Build the project its own olang, with the Rust extensions olang.toml lists ([Rust extensions](extensions.md)) |
+| `olang ext list` | The Rust extension modules this olang carries, with their functions and capabilities |
 | `olang inspect <binary>` | Read a built binary's source, manifest, capabilities, provenance |
 | `olang caps [path]` | Show the capability grant a program or binary carries |
 | `olang record <file>` | Run a program and record its inputs to a `.olt` trace |
@@ -2013,6 +2016,34 @@ let boot = runtime.code_layer()
 if boot != () && boot.running != () => { unwrap(mark_good(boot.layers)) } else => {}
 ```
 
+## `olang ext`
+
+A project can add modules written in Rust: it lists the crates under
+`[extensions]` in its olang.toml, and `olang ext build` builds the
+project its own olang with them compiled in. [Rust
+extensions](extensions.md) is the whole story; these are the commands.
+
+```bash
+olang ext build                 # .olang/bin/olang, with every listed extension
+olang ext build --release       # fully optimized (slower to build)
+olang ext build --no-default-features --features native,full   # olang's own features
+olang ext list                  # the extension modules, functions and capabilities
+```
+
+`ext build` needs Cargo. It writes `.olang/ext/` (a Cargo project),
+builds it, copies the binary to `.olang/bin/olang` with a stamp of
+what it was built from, and adds `.olang/.gitignore`. It exits 1, with
+Cargo's output, when the build fails.
+
+Afterwards the `olang` on PATH, run inside the project, hands every
+command to the project's olang, so `olang main.ol`, `olang test` and
+the language server see the extensions with nothing else to type. When
+`[extensions]` changed since the build, a command stops and says to run
+`olang ext build` again. `OLANG_NO_HANDOFF=1` runs the PATH olang
+anyway, and `ext build` itself always runs on it. `olang build` in the
+project bundles the project's olang, so a built program carries its
+extensions.
+
 ## `olang doc`
 
 `olang doc` turns your doc comments into an API reference:
@@ -2471,6 +2502,8 @@ nothing should depend on them.
 | `OLANG_REGISTRY` | yes | The registry that version dependencies resolve against: an index's folder or its git address ([packages.md](packages.md#the-registry)). |
 | `OLANG_LOCK_READONLY` | yes | `1`: resolve as usual but never write `olang.lock`. |
 | `OLANG_DENY` | yes | Deny capabilities for the run, as `--deny`: a comma list of `fs`, `fs-write`, `net`, `proc`, `db`, `env`. |
+| `OLANG_NO_HANDOFF` | yes | `1`: run this olang even in a project that has its own ([`olang ext`](#olang-ext)). |
+| `OLANG_SOURCE` | yes | An olang source tree for `olang ext build` to build the project's olang from, instead of the published `olangc` crate. |
 | `OLANG_PARALLELISM` | yes | Thread count for `par_map`/`par for` and other parallel work (also `--ovm-parallelism N`). A program can set its own cap with [`task.set_parallelism`](stdlib.md#task--background-threads), which, unlike this variable, its child processes do not inherit. |
 | `OLANG_HTTP_WORKERS` | yes | Default worker count for `http.serve` when the options map does not set one. |
 | `OLANG_PLOT_THEME` | yes | `dark` or `light`: the theme a `plot` chart takes when its options name none (an editor's notebook kernel follows its appearance). |

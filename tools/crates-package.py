@@ -1,7 +1,8 @@
 """Write a crates.io copy of olang's committed tree: the `olang` package
 published as `olangc` (binary and library still `olang`), `olang-ods` as
 `olangc-ods`, `olang-ext` and `olang-ext-macros` under their own names
-(what an extension crate depends on, in lockstep with olang), and olang's patched copy of `im`
+(what an extension crate depends on, in lockstep with olang), the
+`olang-image` extension, and olang's patched copy of `im`
 (vendor/im, which the cycle collector needs: vendor/im/OLANG.md) as
 `olangc-im`, since a
 `[patch]` does not reach a crate installed from crates.io. The
@@ -32,6 +33,15 @@ for crate in ["olang-ext", "olang-ext-macros"]:
     t = re.sub(r'olang-ext-macros = \{ path = "../olang-ext-macros", version = "[^"]+" \}', f'olang-ext-macros = {{ path = "../olang-ext-macros", version = "={ver}" }}', t, count=1)
     p.write_text(t)
 
+# image, the first-party extension, at olang's version on the same API
+p = out/"extensions/image/Cargo.toml"
+t = p.read_text()
+t = re.sub(r'^version = "[^"]+"', f'version = "{ver}"', t, count=1, flags=re.M)
+t = re.sub(r'^\[package\]\n', '[package]\nhomepage = "https://olang.dev"\n', t, count=1, flags=re.M)
+assert 'olang-ext = { path = "../../olang-ext", version = "' in t
+t = re.sub(r'olang-ext = \{ path = "../../olang-ext", version = "[^"]+" \}', f'olang-ext = {{ path = "../../olang-ext", version = "={ver}" }}', t, count=1)
+p.write_text(t)
+
 # olang's copy of im, under a name of its own; the library is still `im`
 im = out/"vendor/im/Cargo.toml"
 t = im.read_text()
@@ -54,7 +64,7 @@ b.write_text(t.replace('        "im" => {', '        "im" | "olangc-im" => {', 1
 m = out/"Cargo.toml"
 t = m.read_text()
 t = t.replace('name = "olang"\n', 'name = "olangc"\n', 1)
-t = re.sub(r'^members = \[.*\]', 'members = [".", "olang-ods", "olang-ext", "olang-ext-macros", "vendor/im"]', t, count=1, flags=re.M)
+t = re.sub(r'^members = \[.*\]', 'members = [".", "olang-ods", "olang-ext", "olang-ext-macros", "extensions/image", "vendor/im"]', t, count=1, flags=re.M)
 assert 'im = { version = "15.1", features = ["serde"] }' in t and 'im = { path = "vendor/im" }\n' in t
 t = t.replace('im = { version = "15.1", features = ["serde"] }', f'im = {{ package = "olangc-im", version = "={ver}", path = "vendor/im", features = ["serde"] }}', 1)
 t = t.replace('im = { path = "vendor/im" }\n', '', 1)

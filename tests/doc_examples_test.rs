@@ -216,3 +216,8 @@ fn tooling_chapter_examples_work() {
 fn llms_chapter_examples_work() {
     run_doc_file("docs/llms.md", include_str!("../docs/llms.md"));
 }
+
+#[test]
+fn extensions_chapter_examples_work() {
+    run_doc_file("docs/extensions.md", include_str!("../docs/extensions.md"));
+}
