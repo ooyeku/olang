@@ -33,9 +33,9 @@ fn install_refuses_clashes_and_malformed_modules_then_installs_once() {
     assert!(e.contains("both define the type T"), "{e}");
     // built for another API version
     let mut old = Module::new("old");
-    old.api = (1, 1);
+    old.api = (1, 0);
     let e = install(vec![old]).unwrap_err();
-    assert!(e.contains("built for olang-ext 1.1"), "{e}");
+    assert!(e.contains("built for olang-ext 1.0"), "{e}");
 
     install(vec![olang_ext_demo::module()]).unwrap();
     assert!(olang::ext::is_extension("fastmath"));

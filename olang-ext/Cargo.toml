@@ -1,10 +1,10 @@
 [package]
 name = "olang-ext"
-version = "1.2.0"
+version = "1.1.2"
 edition = "2024"
 description = "Write olang modules in Rust: the extension API olang builds into a project's own olang."
 license = "MIT"
 repository = "https://github.com/ooyeku/olang"
 
 [dependencies]
-olang-ext-macros = { path = "../olang-ext-macros", version = "1.2.0" }
+olang-ext-macros = { path = "../olang-ext-macros", version = "1.1.2" }

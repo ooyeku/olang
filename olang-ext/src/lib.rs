@@ -27,9 +27,8 @@
 //! }
 //! ```
 //!
-//! The API is Experimental in olang 1.2: a minor release may change it,
-//! with a CHANGELOG note saying what to change. Its version moves in
-//! lockstep with olang's (olang-ext 1.2.x is olang 1.2.x).
+//! Its version moves in lockstep with olang's (olang-ext 1.1.x is olang
+//! 1.1.x), and a change to the API is recorded in olang's CHANGELOG.
 
 mod convert;
 mod ctx;
@@ -49,7 +48,7 @@ pub use olang_ext_macros::{module, object};
 
 /// The version of this API. olang refuses a module built against another
 /// minor version, naming both.
-pub const API_VERSION: (u32, u32) = (1, 2);
+pub const API_VERSION: (u32, u32) = (1, 1);
 
 /// Everything an extension usually needs.
 pub mod prelude {

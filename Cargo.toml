@@ -113,7 +113,7 @@ native = [
 olang-ods = { path = "olang-ods", default-features = false, features = ["stats"] }
 # Rust extensions (src/ext.rs): the API extension crates build against.
 # No olang dependency, versioned in lockstep with olang.
-olang-ext = { path = "olang-ext", version = "1.2.0" }
+olang-ext = { path = "olang-ext", version = "1.1.2" }
 
 # Core parsing and AST
 pest = "2.8"

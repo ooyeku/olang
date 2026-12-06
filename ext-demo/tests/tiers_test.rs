@@ -98,7 +98,7 @@ println(attempt(() => fastmath.add(1, 2.0)))
         out,
         "Err(\"fastmath.dot: b must be a List of Float, got String\")\n\
          Err(\"fastmath.dot: lengths differ: 1 and 2\")\n\
-         Err(\"fastmath.dot: b is a function: extensions do not call olang functions (not in olang 1.2)\")\n\
+         Err(\"fastmath.dot: b is a function: extensions do not call olang functions (not yet)\")\n\
          Err(\"fastmath.dot takes 2 arguments, got 1\")\n\
          Err(\"fastmath.add: acc must be an Acc, got Int\")\n"
     );

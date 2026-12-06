@@ -4,7 +4,7 @@
 //!
 //! ```toml
 //! [extensions]
-//! image = "1.2"                                   # crates.io
+//! image = "1.1"                                   # crates.io
 //! fastmath = { git = "https://github.com/someone/fastmath", tag = "v1" }
 //! local = { path = "rust/local" }
 //! ```
@@ -22,7 +22,7 @@
 //! version), or from a source tree: `OLANG_SOURCE`, or the tree this
 //! olang was built from when it is still there. From a source tree the
 //! extension API is patched to that tree's copy too, so an extension's
-//! `olang-ext = "1.2"` and olang's are one crate.
+//! `olang-ext = "1.1"` and olang's are one crate.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};

@@ -4247,14 +4247,14 @@ dependencies = [
 
 [[package]]
 name = "olang-ext"
-version = "1.2.0"
+version = "1.1.2"
 dependencies = [
  "olang-ext-macros",
 ]
 
 [[package]]
 name = "olang-ext-demo"
-version = "1.2.0"
+version = "1.1.2"
 dependencies = [
  "olang",
  "olang-ext",
@@ -4264,7 +4264,7 @@ dependencies = [
 
 [[package]]
 name = "olang-ext-macros"
-version = "1.2.0"
+version = "1.1.2"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -4273,7 +4273,7 @@ dependencies = [
 
 [[package]]
 name = "olang-image"
-version = "1.2.0"
+version = "1.1.2"
 dependencies = [
  "image",
  "olang-ext",

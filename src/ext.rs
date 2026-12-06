@@ -256,7 +256,7 @@ impl OvmModule for Adapter {
     }
 
     fn binary_op(&self, _: &BinaryOp, _: &Value, _: &Value) -> Option<Result<Value, String>> {
-        // Operators on extension types are not part of 1.2's API.
+        // Operators on extension types are not part of the API yet.
         None
     }
 }
@@ -289,9 +289,7 @@ pub fn to_ext(v: &Value) -> Result<ExtValue, String> {
             }
         }
         Value::Function(_) | Value::Builtin(_) => {
-            return Err(
-                "is a function: extensions do not call olang functions (not in olang 1.2)".into(),
-            );
+            return Err("is a function: extensions do not call olang functions (not yet)".into());
         }
         Value::Range {
             start,

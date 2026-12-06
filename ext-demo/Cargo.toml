@@ -1,6 +1,6 @@
 [package]
 name = "olang-ext-demo"
-version = "1.2.0"
+version = "1.1.2"
 edition = "2024"
 publish = false
 description = "A Rust extension (fastmath) and the olang that carries it: what `olang ext build` makes, built by hand, and its tests."

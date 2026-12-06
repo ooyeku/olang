@@ -1,11 +1,11 @@
 [package]
 name = "olang-image"
-version = "1.2.0"
+version = "1.1.2"
 edition = "2024"
 description = "image for olang: open, resize, crop and save PNG and JPEG images. A Rust extension (olang-ext); list it in olang.toml's [extensions]."
 license = "MIT"
 repository = "https://github.com/ooyeku/olang"
 
 [dependencies]
-olang-ext = { path = "../../olang-ext", version = "1.2.0" }
+olang-ext = { path = "../../olang-ext", version = "1.1.2" }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }

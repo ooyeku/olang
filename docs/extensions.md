@@ -11,9 +11,8 @@ wants in its `olang.toml`, `olang ext build` builds the project its own
 olang with those modules inside, and from then on every program in the
 project can call them, as it calls `math` or `json`.
 
-Extensions are new in olang 1.2 and **Experimental**: a minor release
-may still change the API, with a CHANGELOG note saying what to change
-([Stability](stability.md#experimental--may-change-in-a-minor-release)).
+Extensions are new in olang 1.1.2. Any change to the API is recorded in
+the CHANGELOG with what to change.
 
 ## Table of contents
 
@@ -27,7 +26,7 @@ may still change the API, with a CHANGELOG note saying what to change
 - [Without the macros](#without-the-macros)
 - [Testing an extension](#testing-an-extension)
 - [How it works](#how-it-works)
-- [What 1.2 does not do](#what-12-does-not-do)
+- [What extensions do not do yet](#what-extensions-do-not-do-yet)
 
 ## Using an extension
 
@@ -40,7 +39,7 @@ name = "gallery"
 version = "0.1.0"
 
 [extensions]
-olang-image = "1.2"                                        # crates.io
+olang-image = "1.1"                                        # crates.io
 fastmath = { git = "https://github.com/someone/fastmath", tag = "v1" }
 local = { path = "rust/local" }                            # a crate in the project
 ```
@@ -91,7 +90,7 @@ unwrap(small.save("thumb.png"))
 An extension is a library crate that depends on `olang-ext` and has a
 `pub fn module() -> olang_ext::Module` at its root. `olang-ext` does not
 depend on olang, so an extension builds and tests quickly on its own.
-Its version moves with olang's: `olang-ext` 1.2 is olang 1.2.
+Its version moves with olang's: `olang-ext` 1.1 is olang 1.1.
 
 ```toml
 # Cargo.toml
@@ -101,7 +100,7 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-olang-ext = "1.2"
+olang-ext = "1.1"
 ```
 
 The usual way to write one is `#[olang_ext::module]` over a Rust module
@@ -262,7 +261,7 @@ for one that must stay on the thread that made it, and olang refuses to
 move it.
 
 Operators and indexing on an extension's type (`a + b`, `a[i]`) are not
-in 1.2.
+supported yet.
 
 ## Errors
 
@@ -415,7 +414,7 @@ extension's functions through the same table as the built-in modules,
 so a call costs what a call to `math.sqrt` costs plus the conversion of
 its arguments.
 
-## What 1.2 does not do
+## What extensions do not do yet
 
 - **Call back into olang.** An extension cannot call an olang function:
   passing one raises (`is a function: extensions do not call olang
