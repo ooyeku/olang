@@ -7,6 +7,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- **Rust extensions.** A project lists Rust crates under `[extensions]`
+  in olang.toml (crates.io, git or path, as Cargo dependencies), and
+  `olang ext build` builds the project its own olang with their modules
+  compiled in, at `.olang/bin/olang`. The olang on PATH hands every
+  command run inside the project to it, and says to build again when
+  `[extensions]` changed; `olang build` there bundles it, so a built
+  program carries its extensions. `olang ext list` names the modules,
+  functions and capabilities an olang carries. An extension is written
+  against the new `olang-ext` crate, versioned with olang: plain typed
+  functions under `#[olang_ext::module]`, or the `Module` builder.
+  Plain values cross both ways; a type of the extension's own crosses as
+  one shared value with its own type name, display, equality, fields and
+  methods. A function declares the capabilities it uses (`fs`, `net`,
+  `db`, `proc`, `env`) and is checked on every call like olang's own,
+  and a long call stops on Ctrl-C, a budget or a cancel through
+  `Ctx::should_stop`. Both tiers call the same Rust. An extension cannot
+  call olang functions yet. `olang-image`, the first extension, opens,
+  resizes, crops and saves PNG and JPEG images. The guide is
+  [Rust extensions](docs/extensions.md).
+
+### Changed
+
+- **The command line is in the library**: `olang::cli::main()` runs the
+  `olang` command, and `src/main.rs` is one call to it. A program that
+  embeds olang can now ship its own `olang` with modules added
+  (`olang::ext::install`, then `olang::cli::main()`).
+
 ### Fixed
 
 - **`olang check` says a `use` whose module would not load.** A file
