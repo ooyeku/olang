@@ -47,14 +47,15 @@ each patch release. Features go on `2.0`, which `main` takes for each
 minor release. Every release is cut from `main`.
 
 The dates are the plan. When an item is not ready, it moves to a later
-release and the date stays. 1.2.0 is the one exception to the
-calendar: a minor on 1 January 2027 for the new year, carrying what
-was ready and the fixes planned for 1.1.2, with a patch a week after
-it.
+release and the date stays. December 2026 is the one exception to
+the calendar: 1.1.2 on 12 December with Rust extensions and its fixes,
+fixes to it until the code freeze on 22 December, then 1.2.0 on
+1 January 2027 with a patch a week after it.
 
 | Release | Planned | What it is for |
 |---|---|---|
-| 1.2.0 | 1 January 2027 | `pg`, a PostgreSQL client; `http` requests pinned by `pin_sha256`. Field shorthand, `+=` and slices; `let ... else`, `is` and `defer`. The fixes planned for 1.1.2: `olang check` passing code that then fails to load, rename in the language server, tight integer loops back to their earlier times, a struct pattern that takes another declared type, two `use m {}` namespaces that collide. Also: `olang check` passing a top-level `let` that reads a name declared below it, `olang check` placing an undefined name in a map spread at the end of the file, and `meta.parse`'s span of an index |
+| 1.1.2 | 12 December 2026 | Rust extensions: modules written in Rust against `olang-ext`, listed in olang.toml and built into a project's own olang by `olang ext build`, with `olang-image` the first of them. Fixes: `olang check` passing code that then fails to load, rename in the language server, tight integer loops back to their earlier times, a struct pattern that takes another declared type, two `use m {}` namespaces that collide |
+| 1.2.0 | 1 January 2027 | `pg`, a PostgreSQL client; `http` requests pinned by `pin_sha256`. Field shorthand, `+=` and slices; `let ... else`, `is` and `defer`. Also: `olang check` passing a top-level `let` that reads a name declared below it, `olang check` placing an undefined name in a map spread at the end of the file, and `meta.parse`'s span of an index. Rust extensions hardened by what 1.1.2 taught |
 | 1.2.1 | 8 January 2027 | Fixes found in 1.2.0's first week |
 | 1.2.2 | 1 February 2027 | Cancellation and timing; `olang test` over many files |
 | 1.2.3 | 1 March 2027 | Copies and slow paths on the compiled tiers |
