@@ -37,6 +37,8 @@ pub mod effects;
 pub mod errtrace; // Where a caught error went: its frames, file and line each
 pub mod expand;
 pub mod ext; // Rust extensions a project builds into its olang (olang-ext)
+#[cfg(feature = "native")]
+pub mod ext_build; // `olang ext build`, and the hand-off to a project's olang
 pub mod heap_profile; // What holds the heap, by site: `runtime.heap()`, `olang memory`
 pub mod help;
 pub mod home;

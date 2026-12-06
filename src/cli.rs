@@ -636,6 +636,13 @@ enum Commands {
         action: NotebookAction,
     },
 
+    /// Build this project's own olang with its Rust extensions, or list
+    /// what an olang carries (docs/extensions.md)
+    Ext {
+        #[command(subcommand)]
+        action: ExtAction,
+    },
+
     /// Start the language server (LSP over stdio)
     Lsp {
         /// Accepted and ignored: LSP clients pass `--stdio` by convention,
@@ -649,6 +656,31 @@ enum Commands {
     /// Run a program file: the short form `olang <file> [args]`
     #[command(external_subcommand)]
     External(Vec<String>),
+}
+
+/// `olang ext`'s commands.
+#[derive(Subcommand)]
+enum ExtAction {
+    /// Build the project's olang from olang.toml's [extensions] into
+    /// .olang/bin/olang; the olang on PATH hands the project's commands to it
+    Build {
+        /// The project's folder (default: the nearest olang.toml upward)
+        path: Option<PathBuf>,
+        /// Build with whole-program LTO, as olang's releases are (slower
+        /// to build; for a project's olang you ship)
+        #[arg(long)]
+        release: bool,
+        /// olang's Cargo features to build with (comma-separated)
+        #[arg(long, value_delimiter = ',')]
+        features: Vec<String>,
+        /// Leave out olang's default features (gui, toad, ...): with
+        /// --features, a smaller olang
+        #[arg(long)]
+        no_default_features: bool,
+    },
+    /// The Rust extensions this olang carries: each module's functions and
+    /// the capabilities each needs
+    List,
 }
 
 /// `olang notebook`'s commands.
@@ -793,6 +825,21 @@ fn run() -> i32 {
         set_parallel_threshold(10_000);
         crate::stdio::set_panic_hook();
         return run_embedded(bundle, logger);
+    }
+
+    // A project that lists Rust extensions runs in its own olang (`olang
+    // ext build`): the olang on PATH hands it the whole command, or says
+    // that it must be built first rather than run without them.
+    {
+        let args: Vec<String> = std::env::args().collect();
+        match crate::ext_build::handoff(&args) {
+            crate::ext_build::Handoff::Run => {}
+            crate::ext_build::Handoff::To(bin) => return crate::ext_build::hand_to(&bin, &args),
+            crate::ext_build::Handoff::Stale(why) => {
+                eprintln!("olang: {why}");
+                return 1;
+            }
+        }
     }
 
     // `--version --verbose` reports which binary answered and from
@@ -1558,6 +1605,7 @@ fn run() -> i32 {
         Some(Commands::Bench { args }) => crate::tools::bench::run(&args),
 
         Some(Commands::Notebook { action }) => notebook_command(action),
+        Some(Commands::Ext { action }) => ext_command(action),
         Some(Commands::Lsp { stdio: _ }) => match crate::tools::lsp::run() {
             Ok(()) => 0,
             Err(e) => {
@@ -1565,6 +1613,53 @@ fn run() -> i32 {
                 1
             }
         },
+    }
+}
+
+fn ext_command(action: ExtAction) -> i32 {
+    match action {
+        ExtAction::List => {
+            print!("{}", crate::ext_build::list());
+            0
+        }
+        ExtAction::Build {
+            path,
+            release,
+            features,
+            no_default_features,
+        } => {
+            let start = match path {
+                Some(p) => p,
+                None => std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
+            };
+            let Some(root) = crate::pkg::manifest::Manifest::find_root(&start) else {
+                eprintln!(
+                    "olang ext build: no olang.toml in {} or above it",
+                    start.display()
+                );
+                return 1;
+            };
+            let opts = crate::ext_build::BuildOptions {
+                features,
+                no_default_features,
+                release,
+            };
+            match crate::ext_build::build(&root, &opts) {
+                Ok(bin) => {
+                    let shown = bin.strip_prefix(&root).unwrap_or(&bin);
+                    println!(
+                        "built {}: `olang` in {} runs it",
+                        shown.display(),
+                        root.display()
+                    );
+                    0
+                }
+                Err(e) => {
+                    eprintln!("olang ext build: {e}");
+                    1
+                }
+            }
+        }
     }
 }
 
