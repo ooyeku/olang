@@ -428,7 +428,8 @@ before; `GUI_HOLDS=1` records how long each lock is held and waited for;
 ```text
 grammar.pest              syntax (pest PEG)
 src/
-  main.rs                 CLI (file mode, REPL, flags)
+  main.rs                 the binary: one call into cli.rs
+  cli.rs                  CLI (file mode, REPL, flags)
   parser.rs, ast.rs       parsing → AST + Value
   interpreter/            reference semantics (core eval, environment,
                           modules, patterns, ops, errors, spawn registry)

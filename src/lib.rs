@@ -23,6 +23,8 @@ pub mod ast;
 pub mod boot_trace; // Where a program's start goes (`OLANG_BOOT_TRACE=1`)
 pub mod builtin;
 pub mod caps;
+#[cfg(feature = "native")]
+pub mod cli; // The `olang` command line (src/main.rs is one call into it)
 pub mod clock;
 pub mod compile_cache; // Compiled bytecode kept between runs
 pub mod contain; // A panic turned into an error where the process must not end
