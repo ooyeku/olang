@@ -24,6 +24,7 @@
 //! `--format json` run every file in this process, one after another.
 
 use super::test_plan::Timings;
+use super::test_progress::{LiveLine, Slot, State};
 use crate::ast::Statement;
 use crate::interpreter::TestOutcome;
 use crate::{Interpreter, Parser};
@@ -75,6 +76,9 @@ const CHILD_OWN_BLOCKS: &str = "OLANG_TEST_CHILD_OWN_BLOCKS";
 /// Seconds a file's process may run before it is stopped and its file
 /// failed (`0`: no limit).
 const FILE_TIMEOUT: &str = "OLANG_TEST_TIMEOUT";
+/// A file the parent's live line hears from: the child appends each
+/// block's start and end to it (`test_progress::events_to_file`).
+const CHILD_EVENTS: &str = "OLANG_TEST_CHILD_EVENTS";
 /// Below this much free memory no more files' processes start until one
 /// ends.
 const MEMORY_FLOOR: u64 = 1 << 30;
@@ -150,6 +154,17 @@ fn only_matches(program: &crate::ast::Program, only: Option<&str>) -> bool {
     })
 }
 
+/// How many test blocks a program declares that `--only` keeps.
+fn blocks_kept(program: &crate::ast::Program, only: Option<&str>) -> usize {
+    program
+        .statements
+        .iter()
+        .filter(|s| {
+            matches!(s.unwrapped(), Statement::TestDecl(t) if only.is_none_or(|o| t.name.contains(o)))
+        })
+        .count()
+}
+
 /// Where the timings of the run's project are kept: by the package root
 /// above `path`, or the folder itself outside any package.
 fn timings_path(path: &Path) -> Option<PathBuf> {
@@ -162,6 +177,12 @@ fn timings_path(path: &Path) -> Option<PathBuf> {
         }
     });
     Timings::path_for(&root)
+}
+
+/// Should the run draw the live line? Only for the quiet human report on
+/// a terminal (`test_progress::wanted`).
+fn live_wanted(options: &Options, coverage: bool) -> bool {
+    !options.json && !coverage && !options.verbose && super::test_progress::wanted()
 }
 
 pub fn run(path: &Path, coverage: bool, show_missing: bool) -> i32 {
@@ -415,8 +436,11 @@ struct Human<'a> {
     failed: usize,
     file_errors: usize,
     parse_errors: usize,
-    /// `file: test` for each failure, in the order they were reported.
-    failures: Vec<String>,
+    /// `file: test` for each failure, with the place of its file in the
+    /// run (`order`): the recap lists them in the files' order whatever
+    /// order the files ended in.
+    failures: Vec<(usize, String)>,
+    order: usize,
     slowest: Vec<(f64, String, String)>,
     /// Anything printed above the totals (a quiet run that passes prints
     /// the totals alone).
@@ -433,6 +457,7 @@ impl<'a> Human<'a> {
             file_errors: 0,
             parse_errors: 0,
             failures: Vec::new(),
+            order: 0,
             slowest: Vec::new(),
             said_any: false,
         }
@@ -458,7 +483,8 @@ impl<'a> Human<'a> {
             );
         }
         println!("      {}", message.red());
-        self.failures.push(format!("{}: parse error", name));
+        self.failures
+            .push((self.order, format!("{}: parse error", name)));
         self.said_any = true;
     }
 
@@ -504,7 +530,8 @@ impl<'a> Human<'a> {
                 }
                 Some(msg) => {
                     self.failed += 1;
-                    self.failures.push(format!("{}: {}", name, outcome.name));
+                    self.failures
+                        .push((self.order, format!("{}: {}", name, outcome.name)));
                     if self.verbose {
                         if !named {
                             self.heading(file);
@@ -529,7 +556,8 @@ impl<'a> Human<'a> {
         // failure — the file's tests can't be trusted to have all run.
         if let Some(e) = &run.error {
             self.file_errors += 1;
-            self.failures.push(format!("{}: file error", name));
+            self.failures
+                .push((self.order, format!("{}: file error", name)));
             if self.verbose {
                 // the error is this file's: its heading comes first (OL-349)
                 if !named {
@@ -599,7 +627,8 @@ impl<'a> Human<'a> {
                 0
             };
         }
-        for failure in &self.failures {
+        self.failures.sort_by_key(|(order, _)| *order);
+        for (_, failure) in &self.failures {
             println!("  {} {}", "✗".red().bold(), failure);
         }
         let shown_files = if self.options.only.is_some() {
@@ -781,6 +810,7 @@ pub fn run_paths(paths: &[PathBuf], coverage: bool, show_missing: bool, options:
                 })
                 .count();
             if runnable > 1 {
+                let mut line = LiveLine::none();
                 let ran = processes::run_files(
                     &files,
                     &mut parsed,
@@ -789,8 +819,11 @@ pub fn run_paths(paths: &[PathBuf], coverage: bool, show_missing: bool, options:
                     jobs,
                     options,
                     &mut human,
+                    &mut line,
+                    live_wanted(options, coverage),
                     timings_path(path).as_deref(),
                 );
+                line.end();
                 return match ran {
                     Ok((test_files, files_ran)) => human.finish(&RunEnd {
                         path,
@@ -805,9 +838,55 @@ pub fn run_paths(paths: &[PathBuf], coverage: bool, show_missing: bool, options:
         }
     }
 
-    // What each file takes, kept for the next run's plan.
+    // The live line, for a run in this process: the files are parsed
+    // here to count those with blocks to run.
     let timings_at = (!coverage && !json).then(|| timings_path(path)).flatten();
+    let kept = timings_at.as_deref().map(Timings::read).unwrap_or_default();
     let mut this_run = Timings::default();
+    let mut line = LiveLine::none();
+    if live_wanted(options, coverage) {
+        let mut total = 0usize;
+        let mut blocks = 0usize;
+        let mut expected = Some(0.0f64);
+        for file in &files {
+            if !parsed.contains_key(file)
+                && let Some(program) = read_program(&parser, file)
+            {
+                parsed.insert(file.clone(), program);
+            }
+            if let Some(Ok(p)) = parsed.get(file)
+                && has_tests(p)
+                && only_matches(p, options.only.as_deref())
+            {
+                total += 1;
+                blocks += blocks_kept(p, options.only.as_deref());
+                let known = file
+                    .canonicalize()
+                    .ok()
+                    .and_then(|c| kept.files.get(&c).copied());
+                expected = expected.zip(known).map(|(a, b)| a + b);
+            }
+        }
+        line = LiveLine::start(State {
+            files_total: total,
+            blocks_total: blocks,
+            pending_ms: expected,
+            total_ms: expected,
+            jobs: 1,
+            ..State::default()
+        });
+        line.hear_blocks();
+        // Ctrl-C ends the run as before, with the line cleared and the
+        // cursor shown again.
+        #[cfg(feature = "native")]
+        let _ = ctrlc::set_handler(|| {
+            use std::io::Write;
+            let mut out = std::io::stdout();
+            let _ = out.write_all(b"\r\x1b[2K\x1b[?25h");
+            let _ = out.flush();
+            std::process::exit(130);
+        });
+    }
 
     for file in &files {
         let program = match parsed.remove(file).or_else(|| read_program(&parser, file)) {
@@ -829,7 +908,7 @@ pub fn run_paths(paths: &[PathBuf], coverage: bool, show_missing: bool, options:
                     };
                     super::test_events::file_done(&abs_name(file), 0, 0, Some(fail), "parse");
                 } else {
-                    human.parse_error(file, &e);
+                    line.above(|| human.parse_error(file, &e));
                 }
                 continue;
             }
@@ -867,6 +946,10 @@ pub fn run_paths(paths: &[PathBuf], coverage: bool, show_missing: bool, options:
         }
         let hold = !json && !verbose;
         let canonical = file.canonicalize().ok();
+        let expected = canonical.as_ref().and_then(|c| kept.files.get(c).copied());
+        line.update(|state| {
+            state.running = vec![Slot::new(0, file.display().to_string(), expected)];
+        });
         if hold {
             crate::stdio::capture_begin(None);
         }
@@ -887,6 +970,25 @@ pub fn run_paths(paths: &[PathBuf], coverage: bool, show_missing: bool, options:
         {
             this_run.files.insert(c, took);
         }
+        line.update(|state| {
+            state.running.clear();
+            state.files_done += 1;
+            state.passed += executed
+                .results
+                .iter()
+                .filter(|o| o.error.is_none())
+                .count();
+            state.failed += executed
+                .results
+                .iter()
+                .filter(|o| o.error.is_some())
+                .count()
+                + usize::from(executed.run_error.is_some());
+            if let (Some(pending), Some(e)) = (state.pending_ms, expected) {
+                state.pending_ms = Some((pending - e).max(0.0));
+                state.done_ms += e;
+            }
+        });
         if !executed.results.is_empty() || executed.run_error.is_some() {
             files_ran += 1;
         }
@@ -929,14 +1031,17 @@ pub fn run_paths(paths: &[PathBuf], coverage: bool, show_missing: bool, options:
             file_errors += usize::from(fail.is_some());
             super::test_events::file_done(&abs_name(file), file_passed, file_failed, fail, "error");
         } else {
-            human.file(
-                file,
-                &FileRun::from_executed(file, &executed),
-                output.as_deref(),
-                named,
-            );
+            line.above(|| {
+                human.file(
+                    file,
+                    &FileRun::from_executed(file, &executed),
+                    output.as_deref(),
+                    named,
+                )
+            });
         }
     }
+    line.end();
     if let Some(at) = &timings_at
         && !this_run.files.is_empty()
     {
@@ -1004,12 +1109,16 @@ mod processes {
             .map(|text| text.lines().map(PathBuf::from).collect())
             .unwrap_or_default();
         let own_blocks = std::env::var(CHILD_OWN_BLOCKS).is_ok_and(|v| v == "1");
+        if let Some(events) = std::env::var_os(CHILD_EVENTS) {
+            super::super::test_progress::events_to_file(Path::new(&events));
+        }
         // The program's own `olang test` runs (a test of a test runner)
         // are runs of their own, not files of this one.
         unsafe {
             std::env::remove_var(CHILD_REPORT);
             std::env::remove_var(CHILD_ENTRIES);
             std::env::remove_var(CHILD_OWN_BLOCKS);
+            std::env::remove_var(CHILD_EVENTS);
         }
         let Some(file) = paths.first() else {
             return 2;
@@ -1023,6 +1132,7 @@ mod processes {
                 FileRun::from_executed(file, &executed)
             }
         };
+        super::super::test_progress::events_off();
         let text = serde_json::to_string(&run.to_json()).unwrap_or_default();
         if std::fs::write(report, text).is_err() {
             eprintln!("olang test: cannot write {}", report.display());
@@ -1036,13 +1146,15 @@ mod processes {
         job: usize,
         child: Child,
         started: Instant,
+        /// How much of its events file has been read.
+        events_read: u64,
     }
 
     /// Run the files with blocks a process each, `jobs` at a time, the
     /// longest first (by what each took last time), and report them
-    /// through `human` in the files' order. Answers the test files and
-    /// the files whose blocks ran, or the exit code of a run that was
-    /// interrupted.
+    /// through `human`: in the files' order, or with the live line, each
+    /// as it ends. Answers the test files and the files whose blocks ran,
+    /// or the exit code of a run that was interrupted.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn run_files(
         files: &[PathBuf],
@@ -1052,6 +1164,8 @@ mod processes {
         jobs: usize,
         options: &Options,
         human: &mut Human,
+        line: &mut LiveLine,
+        live: bool,
         timings_at: Option<&Path>,
     ) -> Result<(usize, usize), i32> {
         // What the report says, in the files' order: a parse error now, a
@@ -1062,6 +1176,7 @@ mod processes {
         }
         let mut slots = Vec::new();
         let mut job_files: Vec<PathBuf> = Vec::new();
+        let mut blocks_total = 0usize;
         let mut test_files = 0usize;
         for file in files {
             match parsed.remove(file) {
@@ -1075,12 +1190,23 @@ mod processes {
                     if only_matches(&program, options.only.as_deref()) {
                         slots.push(Slot::Job(job_files.len()));
                         job_files.push(file.clone());
+                        blocks_total += blocks_kept(&program, options.only.as_deref());
                     }
                 }
             }
         }
+        let job_slot: HashMap<usize, usize> = slots
+            .iter()
+            .enumerate()
+            .filter_map(|(i, s)| match s {
+                Slot::Job(job) => Some((*job, i)),
+                Slot::ParseError(..) => None,
+            })
+            .collect();
+
         // What each file took last time: the order to start them in (the
-        // longest first, so none is left running alone at the end).
+        // longest first, so none is left running alone at the end), and
+        // what the line says is left.
         let kept = timings_at.map(Timings::read).unwrap_or_default();
         let expected: Vec<Option<f64>> = job_files
             .iter()
@@ -1119,6 +1245,7 @@ mod processes {
         };
         let log_of = |job: usize| scratch.join(format!("{}.log", job));
         let report_of = |job: usize| scratch.join(format!("{}.json", job));
+        let events_of = |job: usize| scratch.join(format!("{}.events", job));
 
         // Ctrl-C (and a TERM or HUP) stops the files' processes: each is
         // in a process group of its own, so the terminal's interrupt
@@ -1153,6 +1280,9 @@ mod processes {
                 .stdin(Stdio::null())
                 .stdout(log.try_clone()?)
                 .stderr(log);
+            if live {
+                command.env(CHILD_EVENTS, events_of(job));
+            }
             #[cfg(unix)]
             {
                 use std::os::unix::process::CommandExt;
@@ -1161,13 +1291,36 @@ mod processes {
             command.spawn()
         };
 
+        // The live line: what is left is known when every file's time is.
+        let all_known = expected.iter().all(|e| e.is_some());
+        let expected_total: f64 = expected.iter().flatten().sum();
+        if live {
+            *line = LiveLine::start(State {
+                files_total: job_files.len(),
+                blocks_total,
+                pending_ms: all_known.then_some(expected_total),
+                total_ms: all_known.then_some(expected_total),
+                jobs,
+                ..State::default()
+            });
+            // a parse error is known now: it is said first
+            for (i, slot) in slots.iter().enumerate() {
+                if let Slot::ParseError(file, e) = slot {
+                    human.order = i;
+                    line.above(|| human.parse_error(file, e));
+                }
+            }
+        }
+
         let mut done: Vec<Option<(FileRun, String)>> = (0..job_files.len()).map(|_| None).collect();
+        let mut reported_job = vec![false; job_files.len()];
         let mut running: Vec<Running> = Vec::new();
         let mut next = 0usize;
         let mut reported = 0usize;
         let mut files_ran = 0usize;
+        let mut last_events = Instant::now();
         // Blocks of an imported module (not a file of the run) count once,
-        // as in one process: the first file in order that ran them.
+        // as in one process: the first file reported that ran them.
         let mut module_blocks: HashSet<(String, String)> = HashSet::new();
         loop {
             while running.len() < jobs && next < job_files.len() {
@@ -1181,11 +1334,24 @@ mod processes {
                 }
                 let job = start_order[next];
                 match spawn(job) {
-                    Ok(child) => running.push(Running {
-                        job,
-                        child,
-                        started: Instant::now(),
-                    }),
+                    Ok(child) => {
+                        let name = job_files[job].display().to_string();
+                        let expected = expected[job];
+                        line.update(|state| {
+                            if let Some(e) = expected {
+                                state.pending_ms = state.pending_ms.map(|p| (p - e).max(0.0));
+                            }
+                            state
+                                .running
+                                .push(super::super::test_progress::Slot::new(job, name, expected));
+                        });
+                        running.push(Running {
+                            job,
+                            child,
+                            started: Instant::now(),
+                            events_read: 0,
+                        })
+                    }
                     Err(e) => {
                         done[job] = Some((
                             FileRun::failed(format!("could not start the file's process: {}", e)),
@@ -1196,10 +1362,33 @@ mod processes {
                 next += 1;
             }
             if interrupted.load(Ordering::SeqCst) {
+                line.end();
                 stop_all(&mut running);
                 let _ = std::fs::remove_dir_all(&scratch);
                 eprintln!("olang test: interrupted");
                 return Err(130);
+            }
+            // what the running processes' blocks are doing, for the line
+            if live && last_events.elapsed() >= Duration::from_millis(40) {
+                last_events = Instant::now();
+                for r in running.iter_mut() {
+                    let fresh = read_events(&events_of(r.job), &mut r.events_read);
+                    if fresh.is_empty() {
+                        continue;
+                    }
+                    let id = r.job;
+                    line.update(|state| {
+                        if let Some(slot) = state.running.iter_mut().find(|s| s.id == id) {
+                            for text in fresh.lines() {
+                                if let Some((kind, block)) =
+                                    super::super::test_progress::parse_event(text)
+                                {
+                                    slot.event(kind, block);
+                                }
+                            }
+                        }
+                    });
+                }
             }
             let mut i = 0;
             while i < running.len() {
@@ -1248,37 +1437,70 @@ mod processes {
                 {
                     this_run.files.insert(canonical, took);
                 }
+                let expected = expected[job];
+                line.update(|state| {
+                    state.running.retain(|s| s.id != job);
+                    state.files_done += 1;
+                    state.done_ms += expected.unwrap_or(0.0);
+                    state.passed += run.outcomes.iter().filter(|o| o.error.is_none()).count();
+                    state.failed += run.outcomes.iter().filter(|o| o.error.is_some()).count()
+                        + usize::from(run.error.is_some());
+                });
                 done[job] = Some((run, output));
             }
 
-            // Say the files that are done, in order, up to the first that
-            // is not.
-            while reported < slots.len() {
-                match &slots[reported] {
-                    Slot::ParseError(file, e) => human.parse_error(file, e),
-                    Slot::Job(job) => {
-                        let Some((mut run, output)) = done[*job].take() else {
-                            break;
-                        };
-                        if run.ran() {
-                            files_ran += 1;
-                        }
-                        run.outcomes.retain(|o| match &o.module {
-                            Some(m) => module_blocks.insert((m.clone(), o.name.clone())),
-                            None => true,
-                        });
-                        let file = &job_files[*job];
-                        let named = options.only.is_none() && human.verbose;
-                        if named {
-                            human.heading(file);
-                        }
-                        human.file(file, &run, Some(&output), named);
+            // Say the files that are done: with the line, each as it ends;
+            // without, in order, up to the first that is not.
+            let mut say = |job: usize, human: &mut Human, mut run: FileRun, output: String| {
+                if run.ran() {
+                    files_ran += 1;
+                }
+                run.outcomes.retain(|o| match &o.module {
+                    Some(m) => module_blocks.insert((m.clone(), o.name.clone())),
+                    None => true,
+                });
+                let file = &job_files[job];
+                let named = options.only.is_none() && human.verbose;
+                human.order = job_slot.get(&job).copied().unwrap_or(0);
+                line.above(|| {
+                    if named {
+                        human.heading(file);
+                    }
+                    human.file(file, &run, Some(&output), named);
+                });
+            };
+            let all_started = running.is_empty() && next >= job_files.len();
+            if live {
+                for job in 0..job_files.len() {
+                    if !reported_job[job]
+                        && let Some((run, output)) = done[job].take()
+                    {
+                        reported_job[job] = true;
+                        say(job, human, run, output);
                     }
                 }
-                reported += 1;
-            }
-            if reported == slots.len() && running.is_empty() && next >= job_files.len() {
-                break;
+                if all_started && reported_job.iter().all(|r| *r) {
+                    break;
+                }
+            } else {
+                while reported < slots.len() {
+                    match &slots[reported] {
+                        Slot::ParseError(file, e) => {
+                            human.order = reported;
+                            human.parse_error(file, e)
+                        }
+                        Slot::Job(job) => {
+                            let Some((run, output)) = done[*job].take() else {
+                                break;
+                            };
+                            say(*job, human, run, output);
+                        }
+                    }
+                    reported += 1;
+                }
+                if all_started && reported == slots.len() {
+                    break;
+                }
             }
             std::thread::sleep(Duration::from_millis(10));
         }
@@ -1289,6 +1511,27 @@ mod processes {
             this_run.merge_into(at);
         }
         Ok((test_files, files_ran))
+    }
+
+    /// What a file's events file holds past `read`, whole lines only.
+    fn read_events(path: &Path, read: &mut u64) -> String {
+        use std::io::{Read, Seek, SeekFrom};
+        let Ok(mut file) = std::fs::File::open(path) else {
+            return String::new();
+        };
+        if file.seek(SeekFrom::Start(*read)).is_err() {
+            return String::new();
+        }
+        let mut bytes = Vec::new();
+        if file.read_to_end(&mut bytes).is_err() {
+            return String::new();
+        }
+        let Some(end) = bytes.iter().rposition(|b| *b == b'\n') else {
+            return String::new();
+        };
+        bytes.truncate(end + 1);
+        *read += bytes.len() as u64;
+        String::from_utf8_lossy(&bytes).into_owned()
     }
 
     /// The status a process that could not be waited on is said to end

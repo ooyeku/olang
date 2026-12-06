@@ -291,6 +291,16 @@ seconds; `0` for no limit), fails that file, with what it printed.
 Ctrl-C stops them all. `--jobs 1` runs every file in the one process,
 one after another, as do `--coverage` and `--format json`.
 
+On a terminal, one line at the bottom shows the run as it goes, drawn
+again in place: a spinner, a bar, the files done of all of them, the
+blocks passed and failed so far, the time taken and, once the project's
+tests have run before, about how long is left, and the name of a test
+running now. A file's failures print above the line as soon as that
+file ends, and the line is gone before the failures are listed again
+with the totals, which list them in the files' order. Output to a pipe
+or a file, `NO_COLOR`, `TERM=dumb`, `CI`, `--verbose`, `--coverage` and
+`--format json` have no line: the report is as above.
+
 The exit code is non-zero when anything fails — `olang test` slots directly
 into CI. A run that finds no test block passes; `--fail-if-none` makes
 it exit 1 instead (no file has one, or `--only` matched none), so a CI

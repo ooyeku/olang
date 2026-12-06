@@ -6546,6 +6546,7 @@ the function it shadows is the usual cause; `olang check` names the parameter",
         } else {
             None
         };
+        crate::tools::test_progress::block_started(&test_decl.name);
         let events = crate::tools::test_events::enabled();
         let event_at = if events {
             let file = self.test_event_file();
@@ -6612,6 +6613,7 @@ the function it shadows is the usual cause; `olang check` names the parameter",
             }
         }
         let ms = started.elapsed().as_secs_f64() * 1000.0;
+        crate::tools::test_progress::block_finished(&test_decl.name, error.is_some());
         if let Some((file, line)) = event_at {
             let failure = error
                 .as_ref()
