@@ -1459,12 +1459,14 @@ fn a_narrowed_grant_holds_for_code_compiled_under_a_wider_one() {
         i.eval_program(program).map_err(|e| e.to_string())
     }
     let wide = || CapTable {
+        extensions: Vec::new(),
         app: Caps::default(),
         deps: Vec::new(),
         fixed: false,
     };
     let none = || {
         Some(std::sync::Arc::new(CapTable {
+            extensions: Vec::new(),
             app: Caps::none(),
             deps: Vec::new(),
             fixed: false,
