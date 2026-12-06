@@ -731,18 +731,21 @@ impl Session {
                     }
                     // the project's grant cannot be honoured: none
                     Err(_) => crate::caps::CapTable {
+                        extensions: Vec::new(),
                         app: crate::caps::Caps::none(),
                         deps: Vec::new(),
                         fixed: false,
                     },
                 }),
                 None => restrict.map(|r| crate::caps::CapTable {
+                    extensions: Vec::new(),
                     app: r,
                     deps: Vec::new(),
                     fixed: false,
                 }),
             },
             Err(_) => Some(crate::caps::CapTable {
+                extensions: Vec::new(),
                 app: crate::caps::Caps::none(),
                 deps: Vec::new(),
                 fixed: false,
@@ -1213,6 +1216,7 @@ impl Session {
             self.cmd
                 .interpreter
                 .replace_capabilities(Some(Arc::new(crate::caps::CapTable {
+                    extensions: Vec::new(),
                     app: crate::caps::Caps::none(),
                     deps: Vec::new(),
                     fixed: false,
@@ -1982,6 +1986,7 @@ impl Session {
             if pure {
                 Some(self.cmd.interpreter.replace_capabilities(Some(Arc::new(
                     crate::caps::CapTable {
+                        extensions: Vec::new(),
                         app: crate::caps::Caps::none(),
                         deps: Vec::new(),
                         fixed: false,

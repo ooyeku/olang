@@ -1927,6 +1927,7 @@ impl Repl {
                             if let Some(grant) = grant {
                                 let mut table = prior_caps.as_deref().cloned().unwrap_or(
                                     crate::caps::CapTable {
+                                        extensions: Vec::new(),
                                         app: crate::caps::Caps::default(),
                                         deps: Vec::new(),
                                         fixed: false,

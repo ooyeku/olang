@@ -315,6 +315,21 @@ The declaration is a promise the extension makes, and olang cannot see
 inside Rust to check it. Read an extension before you trust it with a
 capability its manifest does not name.
 
+A project can give one extension less than the rest of the program,
+never more, as it can a dependency. The table is the extension's module
+name:
+
+```toml
+[capabilities.extensions.image]
+fs = "read"        # image may open files, and may not write them
+```
+
+A call to one of the module's functions then holds what its caller holds
+and this, both: `img.save(path)` raises `capability 'fs' denied:
+image.save requires it, and extension 'image' is granted ...`, while the
+program's own `fs.write_file` still works. A name that is no extension
+this olang carries is an error, so a typo cannot attenuate nothing.
+
 ## Long calls and stopping
 
 A call runs on the thread that made it, and the program waits for it.

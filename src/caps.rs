@@ -16,6 +16,9 @@
 //!
 //! [capabilities.dependencies.somelib]
 //! fs = false         # attenuation: a dependency's grant can only shrink
+//!
+//! [capabilities.extensions.image]
+//! fs = "read"        # a Rust extension's functions, shrunk the same way
 //! ```
 //!
 //! Enforcement is fail-closed and attributed: when dependency code (by the
@@ -125,7 +128,22 @@ impl Caps {
                 },
             );
         }
-        Ok(serde_json::json!({ "grant": caps.to_json(), "declared": true, "dependencies": deps }))
+        let mut exts = serde_json::Map::new();
+        for (name, spec) in &config.extensions {
+            exts.insert(
+                name.clone(),
+                match spec.resolve() {
+                    Ok(e) => e.intersect(caps).to_json(),
+                    Err(e) => serde_json::json!({ "error": e }),
+                },
+            );
+        }
+        let mut out =
+            serde_json::json!({ "grant": caps.to_json(), "declared": true, "dependencies": deps });
+        if !exts.is_empty() {
+            out["extensions"] = serde_json::Value::Object(exts);
+        }
+        Ok(out)
     }
 
     pub fn summary(&self) -> String {
@@ -292,6 +310,10 @@ pub struct CapsConfig {
     pub base: CapsSpec,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub dependencies: BTreeMap<String, CapsSpec>,
+    /// Attenuations for Rust extension modules, by module name: a call to
+    /// one of the module's functions holds the caller's grant and this.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub extensions: BTreeMap<String, CapsSpec>,
 }
 
 /// The runtime enforcement table: the app's resolved grant, and each
@@ -302,6 +324,9 @@ pub struct CapTable {
     pub app: Caps,
     /// (package dir, package name, resolved caps) — longest dir match wins.
     pub deps: Vec<(PathBuf, String, Caps)>,
+    /// (extension module name, its attenuation): a call into the module
+    /// holds the caller's grant intersected with this.
+    pub extensions: Vec<(String, Caps)>,
     /// The table is the run's for its whole length (`olang run`): never
     /// narrowed or replaced, so the bytecode tier may decide its verdicts
     /// as it compiles (pre-granted calls, `caps.allowed` folded). A
@@ -339,11 +364,37 @@ impl CapTable {
         }
         // Longest path first, so nested package dirs attribute correctly.
         deps.sort_by_key(|d| std::cmp::Reverse(d.0.as_os_str().len()));
+        let mut extensions = Vec::new();
+        for (name, spec) in &config.extensions {
+            // As with a dependency, a name that matches nothing is a
+            // typo that would restrict nothing: refused.
+            if !crate::ext::is_extension(name) {
+                return Err(format!(
+                    "capabilities: attenuation for extension '{}' names no extension this olang carries (olang ext list)",
+                    name
+                ));
+            }
+            extensions.push((name.clone(), spec.resolve()?.intersect(app)));
+        }
         Ok(CapTable {
             app,
             deps,
+            extensions,
             fixed: false,
         })
+    }
+
+    /// The attenuation olang.toml puts on the extension module that
+    /// `full_name` (`image.save`) belongs to, if any.
+    pub fn extension_grant(&self, full_name: &str) -> Option<(&str, &Caps)> {
+        if self.extensions.is_empty() {
+            return None;
+        }
+        let (module, _) = full_name.split_once('.')?;
+        self.extensions
+            .iter()
+            .find(|(name, _)| name == module)
+            .map(|(name, caps)| (name.as_str(), caps))
     }
 
     /// The capability set that governs code defined in `def_file`
@@ -1387,6 +1438,7 @@ mod tests {
             )]
             .into_iter()
             .collect(),
+            ..Default::default()
         };
         let table = CapTable::build(&config, &dirs).unwrap();
         let (app_caps, none) = table.caps_for(Some(std::path::Path::new("/src/main.ol")));

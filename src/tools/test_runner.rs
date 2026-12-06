@@ -303,6 +303,7 @@ fn execute_file(
     }
     if !caps_installed && let Some(d) = deny {
         interpreter.set_capabilities(crate::caps::CapTable {
+            extensions: Vec::new(),
             app: d,
             deps: Vec::new(),
             fixed: false,

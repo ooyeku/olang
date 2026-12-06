@@ -1315,6 +1315,11 @@ dependency is
 an error, so a typo can never silently grant nothing to the wrong
 name.
 
+A Rust extension's module is attenuated the same way, by its module
+name, under `[capabilities.extensions.<name>]`: a call to one of its
+functions holds its caller's grant and the attenuation
+([Rust extensions](extensions.md#capabilities)).
+
 For a runnable demonstration — the same app run twice against a malicious
 dependency, blocked in one variant and not the other — see
 [`examples/language/capabilities`](../examples/language/capabilities/).

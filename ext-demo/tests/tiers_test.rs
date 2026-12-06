@@ -185,3 +185,63 @@ println(attempt(() => image.new(1)))
         "{err}"
     );
 }
+
+fn run_in_project(toml: &str, src: &str, args: &[&str]) -> (bool, String, String) {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("olang.toml"),
+        format!("[package]\nname = \"p\"\nversion = \"0.1.0\"\n\n{toml}"),
+    )
+    .unwrap();
+    let file = dir.path().join("main.ol");
+    std::fs::write(&file, src).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_olang-demo"))
+        .args(args)
+        .arg(&file)
+        .env("OLANG_NO_HANDOFF", "1")
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    (
+        out.status.success(),
+        String::from_utf8_lossy(&out.stdout).to_string(),
+        String::from_utf8_lossy(&out.stderr).to_string(),
+    )
+}
+
+#[test]
+fn olang_toml_attenuates_one_extension_below_the_program_s_grant() {
+    let toml = "[capabilities.extensions.image]\nfs = \"read\"\n";
+    let src = r#"
+let img = image.new(4, 4)
+println(fs.exists("main.ol"))
+println(attempt(() => img.save("out.png")))
+"#;
+    for tier in [&[][..], &["--no-ovm"][..]] {
+        let (ok, out, err) = run_in_project(toml, src, tier);
+        assert!(ok, "{err}");
+        // the program itself keeps fs; image may only read
+        assert!(out.starts_with("true\nErr(\"capability 'fs' denied: image.save requires it, and extension 'image' is granted"), "{out}");
+        assert!(out.contains("[capabilities.extensions.image]"), "{out}");
+    }
+    // an attenuation can only shrink: fs = true under a read-only program is read-only
+    let toml = "[capabilities]\nfs = \"read\"\n\n[capabilities.extensions.image]\nfs = true\n";
+    let (ok, out, _) = run_in_project(
+        toml,
+        "println(attempt(() => image.new(1, 1).save(\"x.png\")) |> is_err)\n",
+        &[],
+    );
+    assert!(ok);
+    assert_eq!(out, "true\n");
+    // a name that is no extension is refused, as a dependency's typo is
+    let (ok, _, err) = run_in_project(
+        "[capabilities.extensions.imgae]\nfs = false\n",
+        "println(1)\n",
+        &[],
+    );
+    assert!(!ok);
+    assert!(
+        err.contains("names no extension this olang carries"),
+        "{err}"
+    );
+}

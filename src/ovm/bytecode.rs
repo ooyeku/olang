@@ -12441,6 +12441,15 @@ impl BytecodeCompiler {
         if crate::caps::required(builtin).is_none() {
             return false;
         }
+        // A call into an attenuated extension module is left to the
+        // runtime gate, which owns that attenuation's error.
+        if self
+            .static_caps
+            .as_ref()
+            .is_some_and(|t| t.extension_grant(builtin).is_some())
+        {
+            return false;
+        }
         match self.q_grant() {
             Some(caps) => crate::caps::check(&caps, builtin).is_none(),
             None => false,

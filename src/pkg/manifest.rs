@@ -90,7 +90,13 @@ pub struct PackageMeta {
 }
 
 /// The sections olang reads from olang.toml.
-pub const TOP_SECTIONS: &[&str] = &["package", "dependencies", "capabilities", "check"];
+pub const TOP_SECTIONS: &[&str] = &[
+    "package",
+    "dependencies",
+    "capabilities",
+    "check",
+    "extensions",
+];
 
 /// The keys `[package]` takes.
 pub const PACKAGE_KEYS: &[&str] = &[
@@ -211,13 +217,16 @@ impl Dependency {
     }
 }
 
-/// The keys a capability table takes; `dependencies` only at the top.
+/// The keys a capability table takes; `dependencies` and `extensions`
+/// only at the top.
 const CAPABILITY_KEYS: &[&str] = &["fs", "net", "proc", "db", "env"];
 
 fn check_capability_keys(caps: &toml::Value) -> Result<(), ManifestError> {
     let unknown = |table: &toml::value::Table, at: &str, deps: bool| {
         for key in table.keys() {
-            if !(CAPABILITY_KEYS.contains(&key.as_str()) || (deps && key == "dependencies")) {
+            if !(CAPABILITY_KEYS.contains(&key.as_str())
+                || (deps && (key == "dependencies" || key == "extensions")))
+            {
                 return Err(ManifestError::Parse(format!(
                     "{} has no capability '{}' (known: {}); an unknown capability is refused, never ignored",
                     at,
@@ -234,24 +243,22 @@ fn check_capability_keys(caps: &toml::Value) -> Result<(), ManifestError> {
         ));
     };
     unknown(t, "[capabilities]", true)?;
-    if let Some(deps) = t.get("dependencies") {
+    for section in ["dependencies", "extensions"] {
+        let Some(deps) = t.get(section) else { continue };
         let toml::Value::Table(deps) = deps else {
-            return Err(ManifestError::Parse(
-                "[capabilities.dependencies] must be a table".into(),
-            ));
+            return Err(ManifestError::Parse(format!(
+                "[capabilities.{}] must be a table",
+                section
+            )));
         };
         for (name, spec) in deps {
             let toml::Value::Table(spec) = spec else {
                 return Err(ManifestError::Parse(format!(
-                    "[capabilities.dependencies.{}] must be a table",
-                    name
+                    "[capabilities.{}.{}] must be a table",
+                    section, name
                 )));
             };
-            unknown(
-                spec,
-                &format!("[capabilities.dependencies.{}]", name),
-                false,
-            )?;
+            unknown(spec, &format!("[capabilities.{}.{}]", section, name), false)?;
         }
     }
     Ok(())
@@ -598,6 +605,25 @@ fn dependency_value(dep: &Dependency) -> Result<toml_edit::Value, String> {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn an_extension_s_capabilities_take_the_capability_keys_only() {
+        let head = "[package]\nname = \"p\"\nversion = \"0.1.0\"\n";
+        let m = Manifest::from_toml(&format!(
+            "{head}[capabilities.extensions.image]\nfs = \"read\"\n"
+        ))
+        .unwrap();
+        let caps = m.capabilities.unwrap();
+        assert!(caps.extensions.contains_key("image"));
+        let e = Manifest::from_toml(&format!(
+            "{head}[capabilities.extensions.image]\ngpu = true\n"
+        ))
+        .unwrap_err();
+        assert!(
+            format!("{e:?}").contains("[capabilities.extensions.image] has no capability 'gpu'"),
+            "{e:?}"
+        );
+    }
     use super::*;
 
     #[test]

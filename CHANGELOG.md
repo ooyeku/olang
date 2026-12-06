@@ -22,12 +22,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   Plain values cross both ways; a type of the extension's own crosses as
   one shared value with its own type name, display, equality, fields and
   methods. A function declares the capabilities it uses (`fs`, `net`,
-  `db`, `proc`, `env`) and is checked on every call like olang's own,
-  and a long call stops on Ctrl-C, a budget or a cancel through
-  `Ctx::should_stop`. Both tiers call the same Rust. An extension cannot
-  call olang functions yet. `olang-image`, the first extension, opens,
-  resizes, crops and saves PNG and JPEG images. The guide is
-  [Rust extensions](docs/extensions.md).
+  `db`, `proc`, `env`) and is checked on every call like olang's own;
+  `[capabilities.extensions.<name>]` gives one extension less than the
+  program, as a dependency's attenuation does. A long call stops on
+  Ctrl-C, a budget or a cancel through `Ctx::should_stop`. Both tiers
+  call the same Rust. An extension cannot call olang functions yet.
+  `olang-image`, the first extension, opens, resizes, crops and saves
+  PNG and JPEG images. The guide is [Rust extensions](docs/extensions.md).
 
 ### Changed
 

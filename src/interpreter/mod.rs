@@ -7257,7 +7257,22 @@ the function it shadows is the usual cause; `olang check` names the parameter",
         // is attributed.
         crate::caps::required(full_name)?;
         let (caps, package) = self.current_caps()?;
-        let denied = crate::caps::check(&caps, full_name)?;
+        let Some(denied) = crate::caps::check(&caps, full_name) else {
+            // The caller may make the call; a Rust extension's module may
+            // still be attenuated below that ([capabilities.extensions]).
+            let table = self.caps.clone()?;
+            let (module, grant) = table.extension_grant(full_name)?;
+            let held = caps.intersect(*grant);
+            let denied = crate::caps::check(&held, full_name)?;
+            return Some(format!(
+                "capability '{}' denied: {} requires it, and extension '{}' is granted {} (olang.toml [capabilities.extensions.{}])",
+                denied,
+                full_name,
+                module,
+                held.summary(),
+                module
+            ));
+        };
         Some(match package {
             Some(pkg) if pkg.starts_with("unloaded:") => format!(
                 "module {} was unloaded: {} is refused to its code (runtime.unload_module)",

@@ -1720,6 +1720,7 @@ fn run_eval(cli: &Cli, source: &str) -> i32 {
     }
     if let Some(d) = deny {
         interpreter.set_capabilities_for_run(crate::caps::CapTable {
+            extensions: Vec::new(),
             app: d,
             deps: Vec::new(),
             fixed: false,
@@ -5000,6 +5001,7 @@ fn execute_program(
     // not — a bare script gets a deny-only table.
     if !caps_installed && let Some(d) = deny {
         interpreter.set_capabilities_for_run(crate::caps::CapTable {
+            extensions: Vec::new(),
             app: d,
             deps: Vec::new(),
             fixed: false,

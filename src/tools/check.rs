@@ -530,6 +530,7 @@ fn run_rules(rules_path: &Path, files: &[PathBuf]) -> usize {
     // loaded and run. Rules that legitimately need I/O are out of scope by
     // design; the built-in checker runs no target or rule code at all.
     interp.set_capabilities(crate::caps::CapTable {
+        extensions: Vec::new(),
         app: crate::caps::Caps {
             fs: crate::caps::FsCap::None,
             net: false,
@@ -6002,6 +6003,7 @@ pub fn run_tier_as(paths: &[PathBuf], json: bool) -> i32 {
         let none = crate::caps::Caps::none();
         let was =
             interpreter.replace_capabilities(Some(std::sync::Arc::new(crate::caps::CapTable {
+                extensions: Vec::new(),
                 app: none,
                 deps: Vec::new(),
                 fixed: false,
