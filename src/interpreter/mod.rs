@@ -6628,10 +6628,16 @@ the function it shadows is the usual cause; `olang check` names the parameter",
                 });
             crate::tools::test_events::test_done(&file, &test_decl.name, line, ms, failure);
         }
+        let module = self
+            .current_module_path
+            .as_deref()
+            .filter(|m| !m.starts_with("__") && self.entry_file.as_deref() != Some(*m))
+            .map(str::to_string);
         self.test_results.push(TestOutcome {
             name: test_decl.name,
             error,
             ms,
+            module,
         });
         Ok(Value::Unit)
     }
@@ -7578,6 +7584,9 @@ pub struct TestOutcome {
     pub error: Option<String>,
     /// How long the block ran, in milliseconds.
     pub ms: f64,
+    /// The module the block lives in when it is not the file under test
+    /// (an imported module's block); `None` for the file's own.
+    pub module: Option<String>,
 }
 
 pub(crate) mod spawn_registry;

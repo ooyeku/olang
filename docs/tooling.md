@@ -156,6 +156,7 @@ olang test lib/calc.ol tests/calc_test.ol   # several files (or directories) in 
 olang test --format json tests/            # the run as line-delimited events, for an editor
 olang test tests/ --seeds 50   # a block that runs simulated worlds tries 50 seeds (default 3)
 olang test --verbose    # every block as it runs, and what the files print as they print it
+olang test --jobs 4     # four files at a time (default: one per core; --jobs 1, one after another)
 ```
 
 A *test file* is any `.ol` file containing a top-level `test "name" { ... }`
@@ -273,6 +274,16 @@ computing the double of 21
   ✗ tests/math_test.ol: deliberately red
   2 passed, 1 failed  (2 test files, 35ms)
 ```
+
+When more than one file has blocks to run, each file runs in an `olang
+test` process of its own, several at once: `--jobs N` (`-j N`) at a
+time, one per core by default. The report still comes in the files'
+order, whatever order they end in; with `--verbose` a file's output
+comes as one piece under its name, above its blocks. A file's process
+that crashes, or runs past 15 minutes (`OLANG_TEST_TIMEOUT`, in seconds;
+`0` for no limit), fails that file, with what it printed. Ctrl-C stops
+them all. `--jobs 1` runs every file in the one process, one after
+another, as do `--coverage` and `--format json`.
 
 The exit code is non-zero when anything fails — `olang test` slots directly
 into CI. A run that finds no test block passes; `--fail-if-none` makes
@@ -2457,6 +2468,7 @@ nothing should depend on them.
 | `OLANG_UPDATE_SNAPSHOTS` | yes | `1`: `testing.snapshot` rewrites its snapshots instead of comparing (`UPDATE_SNAPSHOTS=1`, the generic spelling, too). |
 | `OLANG_SNAPSHOTS` | yes | `ci`: a snapshot `testing.snapshot` finds no recording of fails instead of being written (for CI). |
 | `OLANG_TEST` | yes | Set to `1` by `olang test` for the files it runs, for a program to read. |
+| `OLANG_TEST_TIMEOUT` | yes | Seconds a test file's own process may run under `olang test` before it is stopped and the file failed (default 900; `0`: no limit). |
 | `OLANG_COMPILE_CACHE` | yes | `0` turns off the compile cache ([ovm.md](ovm.md)). |
 | `OLANG_COMPILE_CACHE_MB` | yes | The compile cache's size cap in MB (default 256). |
 | `OLANG_PARSE_CACHE` | no | `0`: parse every module instead of reading it back from `~/.olang/state/parsed`. An entry unused for two weeks is dropped, and past its cap the least recently used go first, as the compile cache's do. |

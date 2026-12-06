@@ -13,6 +13,14 @@
 //! The run ends with every failed test again and one line of totals.
 //! `--verbose` lists every block as it runs, with the program's output as
 //! it comes.
+//!
+//! When more than one file has blocks, each file runs in an `olang test`
+//! process of its own, `--jobs` at a time (one per core by default): the
+//! child writes its results to a file the parent names (`CHILD_REPORT`),
+//! and everything it prints goes to a log the parent reads once it ends.
+//! The parent reports the files in their order, whatever order they end
+//! in. `--jobs 1`, `--coverage` and `--format json` run every file in this
+//! process, one after another.
 
 use crate::ast::Statement;
 use crate::interpreter::TestOutcome;
@@ -44,7 +52,28 @@ pub struct Options {
     /// `--verbose`: every block as it runs, passing or not, and what the
     /// files print as they print it.
     pub verbose: bool,
+    /// `--jobs N`: how many files run at once, each in a process of its
+    /// own. `None` is one per core; 1 runs them all in this process.
+    pub jobs: Option<usize>,
+    /// What a file's own process is given besides its path, `--only` and
+    /// `--deps`: the flags that change how a file runs (`--seeds`,
+    /// `--param`).
+    pub child_args: Vec<String>,
 }
+
+/// The file a file's process writes its results to (set by the parent;
+/// its presence is what makes a process a file's).
+const CHILD_REPORT: &str = "OLANG_TEST_CHILD_REPORT";
+/// A file listing every file the parent's run visits, one canonical path
+/// a line: the child's `set_test_entries`.
+const CHILD_ENTRIES: &str = "OLANG_TEST_CHILD_ENTRIES";
+/// `1` when the parent was given files only (a named file runs its own
+/// blocks alone).
+const CHILD_OWN_BLOCKS: &str = "OLANG_TEST_CHILD_OWN_BLOCKS";
+/// Seconds a file's process may run before it is stopped and its file
+/// failed (`0`: no limit).
+const FILE_TIMEOUT: &str = "OLANG_TEST_TIMEOUT";
+const DEFAULT_FILE_TIMEOUT_SECONDS: u64 = 900;
 
 /// The project a file belongs to — its package root, canonical; None
 /// outside any package, where every file on disk is the project's — and
@@ -307,6 +336,55 @@ impl FileRun {
             }),
         }
     }
+
+    /// A file whose process gave no results: it crashed, was stopped, or
+    /// could not start.
+    fn failed(message: String) -> FileRun {
+        FileRun {
+            outcomes: Vec::new(),
+            error: Some(FileError { message, at: None }),
+        }
+    }
+
+    fn ran(&self) -> bool {
+        !self.outcomes.is_empty() || self.error.is_some()
+    }
+
+    fn to_json(&self) -> serde_json::Value {
+        serde_json::json!({
+            "outcomes": self.outcomes.iter().map(|o| serde_json::json!({
+                "name": o.name, "error": o.error, "ms": o.ms, "module": o.module,
+            })).collect::<Vec<_>>(),
+            "error": self.error.as_ref().map(|e| serde_json::json!({
+                "message": e.message, "at": e.at,
+            })),
+        })
+    }
+
+    fn from_json(value: &serde_json::Value) -> Option<FileRun> {
+        let text = |v: &serde_json::Value| v.as_str().map(str::to_string);
+        let outcomes = value
+            .get("outcomes")?
+            .as_array()?
+            .iter()
+            .map(|o| {
+                Some(TestOutcome {
+                    name: text(o.get("name")?)?,
+                    error: o.get("error").and_then(text),
+                    ms: o.get("ms").and_then(|v| v.as_f64()).unwrap_or(0.0),
+                    module: o.get("module").and_then(text),
+                })
+            })
+            .collect::<Option<Vec<_>>>()?;
+        let error = match value.get("error") {
+            Some(e) if !e.is_null() => Some(FileError {
+                message: text(e.get("message")?)?,
+                at: e.get("at").and_then(text),
+            }),
+            _ => None,
+        };
+        Some(FileRun { outcomes, error })
+    }
 }
 
 /// The human report as the run goes: the totals, every failure to list
@@ -561,6 +639,11 @@ pub fn run_paths(paths: &[PathBuf], coverage: bool, show_missing: bool, options:
     // the run (OL-351). The browser's runtime has no os module.
     #[cfg(feature = "native")]
     crate::stdlib::os::set_exit_raises(true);
+    // A file's own process, started by a parallel run.
+    #[cfg(feature = "native")]
+    if let Some(report) = std::env::var_os(CHILD_REPORT) {
+        return processes::run_child(paths, Path::new(&report), options);
+    }
     let started = crate::clock::Instant::now();
     let path: &Path = match paths.first() {
         Some(p) => p,
@@ -660,6 +743,47 @@ pub fn run_paths(paths: &[PathBuf], coverage: bool, show_missing: bool, options:
     // as a file of its own, not again when another file imports it.
     let entries: std::sync::Arc<HashSet<PathBuf>> =
         std::sync::Arc::new(files.iter().filter_map(|f| f.canonicalize().ok()).collect());
+
+    // More than one file to run, and more than one job: a process a file.
+    #[cfg(feature = "native")]
+    {
+        let jobs = options.jobs.unwrap_or_else(processes::default_jobs).max(1);
+        if !json && !coverage && jobs > 1 && files.len() > 1 {
+            for file in &files {
+                if let Some(program) = read_program(&parser, file) {
+                    parsed.insert(file.clone(), program);
+                }
+            }
+            let runnable = parsed
+                .values()
+                .filter(|p| {
+                    p.as_ref()
+                        .is_ok_and(|p| has_tests(p) && only_matches(p, options.only.as_deref()))
+                })
+                .count();
+            if runnable > 1 {
+                let ran = processes::run_files(
+                    &files,
+                    &mut parsed,
+                    &entries,
+                    own_blocks,
+                    jobs,
+                    options,
+                    &mut human,
+                );
+                return match ran {
+                    Ok((test_files, files_ran)) => human.finish(&RunEnd {
+                        path,
+                        scanned: files.len(),
+                        test_files,
+                        files_ran,
+                        elapsed_ms: started.elapsed().as_millis(),
+                    }),
+                    Err(code) => code,
+                };
+            }
+        }
+    }
 
     for file in &files {
         let program = match parsed.remove(file).or_else(|| read_program(&parser, file)) {
@@ -810,4 +934,326 @@ pub fn run_paths(paths: &[PathBuf], coverage: bool, show_missing: bool, options:
         super::coverage::print_report(&coverage_hits, show_missing);
     }
     code
+}
+
+/// Running each file in an `olang test` process of its own, several at
+/// once.
+#[cfg(feature = "native")]
+mod processes {
+    use super::*;
+    use std::process::{Child, Command, Stdio};
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::{Duration, Instant};
+
+    /// One job a core.
+    pub(super) fn default_jobs() -> usize {
+        std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(1)
+    }
+
+    /// A file's own process: run the one file in this process and write
+    /// its results where the parent asked. Everything it prints goes to
+    /// the parent's log of it.
+    pub(super) fn run_child(paths: &[PathBuf], report: &Path, options: &Options) -> i32 {
+        let entries: HashSet<PathBuf> = std::env::var_os(CHILD_ENTRIES)
+            .and_then(|p| std::fs::read_to_string(p).ok())
+            .map(|text| text.lines().map(PathBuf::from).collect())
+            .unwrap_or_default();
+        let own_blocks = std::env::var(CHILD_OWN_BLOCKS).is_ok_and(|v| v == "1");
+        // The program's own `olang test` runs (a test of a test runner)
+        // are runs of their own, not files of this one.
+        unsafe {
+            std::env::remove_var(CHILD_REPORT);
+            std::env::remove_var(CHILD_ENTRIES);
+            std::env::remove_var(CHILD_OWN_BLOCKS);
+        }
+        let Some(file) = paths.first() else {
+            return 2;
+        };
+        let run = match read_program(&Parser::new(), file) {
+            None => FileRun::failed(format!("cannot read {}", file.display())),
+            Some(Err(e)) => FileRun::failed(e),
+            Some(Ok(program)) => {
+                let executed =
+                    execute_file(file, program, options, own_blocks, Arc::new(entries), false);
+                FileRun::from_executed(file, &executed)
+            }
+        };
+        let text = serde_json::to_string(&run.to_json()).unwrap_or_default();
+        if std::fs::write(report, text).is_err() {
+            eprintln!("olang test: cannot write {}", report.display());
+            return 1;
+        }
+        0
+    }
+
+    /// A file's process under way.
+    struct Running {
+        job: usize,
+        child: Child,
+        started: Instant,
+    }
+
+    /// Run the files with blocks a process each, `jobs` at a time, and
+    /// report them through `human` in the files' order. Answers the test
+    /// files and the files whose blocks ran, or the exit code of a run
+    /// that was interrupted.
+    pub(super) fn run_files(
+        files: &[PathBuf],
+        parsed: &mut HashMap<PathBuf, Result<crate::ast::Program, String>>,
+        entries: &HashSet<PathBuf>,
+        own_blocks: bool,
+        jobs: usize,
+        options: &Options,
+        human: &mut Human,
+    ) -> Result<(usize, usize), i32> {
+        // What the report says, in the files' order: a parse error now, a
+        // file's results once its process ends.
+        enum Slot {
+            ParseError(PathBuf, String),
+            Job(usize),
+        }
+        let mut slots = Vec::new();
+        let mut job_files: Vec<PathBuf> = Vec::new();
+        let mut test_files = 0usize;
+        for file in files {
+            match parsed.remove(file) {
+                None => {}
+                Some(Err(e)) => slots.push(Slot::ParseError(file.clone(), e)),
+                Some(Ok(program)) => {
+                    if !has_tests(&program) {
+                        continue;
+                    }
+                    test_files += 1;
+                    if only_matches(&program, options.only.as_deref()) {
+                        slots.push(Slot::Job(job_files.len()));
+                        job_files.push(file.clone());
+                    }
+                }
+            }
+        }
+
+        let scratch = std::env::temp_dir().join(format!(
+            "olang-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        let prepared = std::fs::create_dir_all(&scratch).and_then(|_| {
+            let list: String = entries
+                .iter()
+                .map(|p| format!("{}\n", p.display()))
+                .collect();
+            std::fs::write(scratch.join("entries"), list)?;
+            std::env::current_exe()
+        });
+        let exe = match prepared {
+            Ok(exe) => exe,
+            Err(e) => {
+                eprintln!("olang test: cannot start the files' processes: {}", e);
+                let _ = std::fs::remove_dir_all(&scratch);
+                return Err(2);
+            }
+        };
+        let log_of = |job: usize| scratch.join(format!("{}.log", job));
+        let report_of = |job: usize| scratch.join(format!("{}.json", job));
+
+        // Ctrl-C (and a TERM or HUP) stops the files' processes: each is
+        // in a process group of its own, so the terminal's interrupt
+        // reaches this process alone.
+        let interrupted = Arc::new(AtomicBool::new(false));
+        {
+            let flag = interrupted.clone();
+            let _ = ctrlc::set_handler(move || flag.store(true, Ordering::SeqCst));
+        }
+        let limit = std::env::var(FILE_TIMEOUT)
+            .ok()
+            .and_then(|v| v.trim().parse::<u64>().ok())
+            .unwrap_or(DEFAULT_FILE_TIMEOUT_SECONDS);
+
+        let spawn = |job: usize| -> std::io::Result<Child> {
+            let log = std::fs::File::create(log_of(job))?;
+            let mut command = Command::new(&exe);
+            command.arg("test");
+            if let Some(only) = &options.only {
+                command.arg("--only").arg(only);
+            }
+            if options.deps {
+                command.arg("--deps");
+            }
+            command
+                .args(&options.child_args)
+                .arg("--")
+                .arg(&job_files[job])
+                .env(CHILD_REPORT, report_of(job))
+                .env(CHILD_ENTRIES, scratch.join("entries"))
+                .env(CHILD_OWN_BLOCKS, if own_blocks { "1" } else { "0" })
+                .stdin(Stdio::null())
+                .stdout(log.try_clone()?)
+                .stderr(log);
+            #[cfg(unix)]
+            {
+                use std::os::unix::process::CommandExt;
+                command.process_group(0);
+            }
+            command.spawn()
+        };
+
+        let mut done: Vec<Option<(FileRun, String)>> = (0..job_files.len()).map(|_| None).collect();
+        let mut running: Vec<Running> = Vec::new();
+        let mut next = 0usize;
+        let mut reported = 0usize;
+        let mut files_ran = 0usize;
+        // Blocks of an imported module (not a file of the run) count once,
+        // as in one process: the first file in order that ran them.
+        let mut module_blocks: HashSet<(String, String)> = HashSet::new();
+        loop {
+            while running.len() < jobs && next < job_files.len() {
+                match spawn(next) {
+                    Ok(child) => running.push(Running {
+                        job: next,
+                        child,
+                        started: Instant::now(),
+                    }),
+                    Err(e) => {
+                        done[next] = Some((
+                            FileRun::failed(format!("could not start the file's process: {}", e)),
+                            String::new(),
+                        ))
+                    }
+                }
+                next += 1;
+            }
+            if interrupted.load(Ordering::SeqCst) {
+                stop_all(&mut running);
+                let _ = std::fs::remove_dir_all(&scratch);
+                eprintln!("olang test: interrupted");
+                return Err(130);
+            }
+            let mut i = 0;
+            while i < running.len() {
+                let finished = match running[i].child.try_wait() {
+                    Ok(Some(status)) => Some(Ok(status)),
+                    Ok(None) if limit > 0 && running[i].started.elapsed().as_secs() >= limit => {
+                        stop(&mut running[i].child);
+                        Some(Err(limit))
+                    }
+                    Ok(None) => None,
+                    Err(e) => {
+                        stop(&mut running[i].child);
+                        Some(Ok(exit_of(e)))
+                    }
+                };
+                let Some(finished) = finished else {
+                    i += 1;
+                    continue;
+                };
+                let job = running.swap_remove(i).job;
+                let output = std::fs::read(log_of(job))
+                    .map(|b| String::from_utf8_lossy(&b).into_owned())
+                    .unwrap_or_default();
+                let report = std::fs::read_to_string(report_of(job))
+                    .ok()
+                    .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+                    .and_then(|v| FileRun::from_json(&v));
+                let run = match (finished, report) {
+                    (Err(seconds), _) => FileRun::failed(format!(
+                        "stopped after {} s: the file's process ran past {}'s limit",
+                        seconds, FILE_TIMEOUT
+                    )),
+                    (Ok(_), Some(run)) => run,
+                    (Ok(status), None) => FileRun::failed(format!(
+                        "the file's process ended without its results ({})",
+                        status
+                    )),
+                };
+                done[job] = Some((run, output));
+            }
+
+            // Say the files that are done, in order, up to the first that
+            // is not.
+            while reported < slots.len() {
+                match &slots[reported] {
+                    Slot::ParseError(file, e) => human.parse_error(file, e),
+                    Slot::Job(job) => {
+                        let Some((mut run, output)) = done[*job].take() else {
+                            break;
+                        };
+                        if run.ran() {
+                            files_ran += 1;
+                        }
+                        run.outcomes.retain(|o| match &o.module {
+                            Some(m) => module_blocks.insert((m.clone(), o.name.clone())),
+                            None => true,
+                        });
+                        let file = &job_files[*job];
+                        let named = options.only.is_none() && human.verbose;
+                        if named {
+                            human.heading(file);
+                        }
+                        human.file(file, &run, Some(&output), named);
+                    }
+                }
+                reported += 1;
+            }
+            if reported == slots.len() && running.is_empty() && next >= job_files.len() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let _ = std::fs::remove_dir_all(&scratch);
+        Ok((test_files, files_ran))
+    }
+
+    /// The status a process that could not be waited on is said to end
+    /// with.
+    fn exit_of(e: std::io::Error) -> std::process::ExitStatus {
+        eprintln!("olang test: lost a file's process: {}", e);
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::ExitStatusExt;
+            std::process::ExitStatus::from_raw(1 << 8)
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::ExitStatusExt;
+            std::process::ExitStatus::from_raw(1)
+        }
+    }
+
+    /// Stop a file's process and what it started (its process group).
+    fn stop(child: &mut Child) {
+        #[cfg(unix)]
+        unsafe {
+            libc::kill(-(child.id() as i32), libc::SIGKILL);
+        }
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+
+    /// An interrupt: pass it on to every file's process group, give them a
+    /// moment to end, then stop what is left.
+    fn stop_all(running: &mut [Running]) {
+        #[cfg(unix)]
+        for r in running.iter() {
+            unsafe {
+                libc::kill(-(r.child.id() as i32), libc::SIGINT);
+            }
+        }
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while Instant::now() < deadline
+            && running
+                .iter_mut()
+                .any(|r| matches!(r.child.try_wait(), Ok(None)))
+        {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        for r in running.iter_mut() {
+            stop(&mut r.child);
+        }
+    }
 }

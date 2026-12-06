@@ -424,6 +424,11 @@ enum Commands {
         /// each with its file's output)
         #[arg(short, long)]
         verbose: bool,
+        /// How many test files run at once, each in a process of its own
+        /// (default: one per core; 1 runs them one after another in this
+        /// process)
+        #[arg(short, long, value_name = "N")]
+        jobs: Option<usize>,
     },
 
     /// Compile a program to a self-contained executable
@@ -1007,7 +1012,12 @@ fn run() -> i32 {
             params,
             seeds,
             verbose,
+            jobs,
         }) => {
+            if jobs == Some(0) {
+                eprintln!("olang test: --jobs is a whole number above 0");
+                return 2;
+            }
             if let Some(n) = seeds {
                 olang::sim::set_test_seeds(n);
             }
@@ -1049,6 +1059,10 @@ fn run() -> i32 {
                 if verbose {
                     argv.push("--verbose".to_string());
                 }
+                if let Some(n) = jobs {
+                    argv.push("--jobs".to_string());
+                    argv.push(n.to_string());
+                }
                 let dir = if target.is_dir() {
                     target.clone()
                 } else {
@@ -1061,6 +1075,16 @@ fn run() -> i32 {
                 return watch_argv(&dir, &argv);
             }
             let targets = if path.is_empty() { vec![target] } else { path };
+            // what a file's own process needs to run it as this one would
+            let mut child_args = Vec::new();
+            if let Some(n) = seeds {
+                child_args.push("--seeds".to_string());
+                child_args.push(n.to_string());
+            }
+            for p in &params {
+                child_args.push("--param".to_string());
+                child_args.push(p.clone());
+            }
             olang::tools::test_runner::run_paths(
                 &targets,
                 coverage || coverage_lines,
@@ -1073,6 +1097,8 @@ fn run() -> i32 {
                     record_args,
                     fail_if_none,
                     verbose,
+                    jobs,
+                    child_args,
                 },
             )
         }
