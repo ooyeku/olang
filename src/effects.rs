@@ -137,6 +137,12 @@ fn cap_of(full_name: &str) -> Option<CapUse> {
         }
         return None;
     }
+    // A project's Rust extensions: what each function declares. One that
+    // declares several is checked against all of them (`caps::check`);
+    // this answers the first, which is what "is it gated at all" asks.
+    if let Some(caps) = crate::ext::caps_of(full_name) {
+        return caps.first().copied();
+    }
     None
 }
 

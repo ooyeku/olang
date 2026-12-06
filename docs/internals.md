@@ -439,6 +439,7 @@ src/
   builtin.rs              global builtins
   stdlib/                 native modules + embedded/ (olang-source)
   native.rs               module registry for native values (both tiers)
+  ext.rs                  Rust extensions (olang-ext) installed into that registry
   caps.rs                 capability manifests + per-dependency attenuation
   timeline.rs             the Open Timeline: record / replay a run's inputs
   ods/                    the data stack modules: series, frame, expr, group,

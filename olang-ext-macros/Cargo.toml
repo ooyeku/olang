@@ -1,0 +1,15 @@
+[package]
+name = "olang-ext-macros"
+version = "1.2.0"
+edition = "2024"
+description = "The attributes olang-ext re-exports: #[olang_ext::module] and #[olang_ext::object]."
+license = "MIT"
+repository = "https://github.com/ooyeku/olang"
+
+[lib]
+proc-macro = true
+
+[dependencies]
+proc-macro2 = "1"
+quote = "1"
+syn = { version = "2", features = ["full"] }

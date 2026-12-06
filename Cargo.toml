@@ -12,7 +12,7 @@ keywords = ["language", "repl", "interpreter", "functional"]
 categories = ["development-tools"]
 
 [workspace]
-members = [".", "otc", "playground", "olang-ods", "xtask"]
+members = [".", "otc", "playground", "olang-ods", "olang-ext", "olang-ext-macros", "ext-demo", "xtask"]
 # Patched dependencies (see [patch.crates-io] below), not members.
 exclude = ["vendor"]
 
@@ -111,6 +111,9 @@ native = [
 # dependency. default-features off keeps rayon out of wasm builds; the
 # native feature turns its parallel kernels on.
 olang-ods = { path = "olang-ods", default-features = false, features = ["stats"] }
+# Rust extensions (src/ext.rs): the API extension crates build against.
+# No olang dependency, versioned in lockstep with olang.
+olang-ext = { path = "olang-ext", version = "1.2.0" }
 
 # Core parsing and AST
 pest = "2.8"

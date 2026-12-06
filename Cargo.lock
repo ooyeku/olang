@@ -4191,6 +4191,7 @@ dependencies = [
  "objc2-foundation 0.3.2",
  "objc2-io-surface",
  "objc2-metal 0.3.2",
+ "olang-ext",
  "olang-ods",
  "parking_lot",
  "parley",
@@ -4240,6 +4241,31 @@ dependencies = [
  "winit",
  "xxhash-rust",
  "zune-jpeg 0.5.15",
+]
+
+[[package]]
+name = "olang-ext"
+version = "1.2.0"
+dependencies = [
+ "olang-ext-macros",
+]
+
+[[package]]
+name = "olang-ext-demo"
+version = "1.2.0"
+dependencies = [
+ "olang",
+ "olang-ext",
+ "tempfile",
+]
+
+[[package]]
+name = "olang-ext-macros"
+version = "1.2.0"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
 ]
 
 [[package]]

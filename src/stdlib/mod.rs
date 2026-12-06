@@ -104,6 +104,21 @@ pub fn is_module_name(name: &str) -> bool {
 }
 
 pub fn get_stdlib() -> crate::ast::ValueMap {
+    let mut stdlib = builtin_stdlib();
+    // OVM extension modules (ods, ...) and a project's Rust extensions
+    // contribute their namespaces through the registry, so both tiers and
+    // the stdlib agree on one module set.
+    for module in crate::native::registered_modules() {
+        for (name, value) in module.namespaces() {
+            stdlib.insert(name, value);
+        }
+    }
+    stdlib
+}
+
+/// The stdlib's own modules, without the registry's: what an extension's
+/// name is checked against before the registry exists.
+pub fn builtin_stdlib() -> crate::ast::ValueMap {
     let mut stdlib = crate::ast::ValueMap::default();
     stdlib.insert("asset".to_string(), asset::create_asset_module());
     stdlib.insert("base64".to_string(), base64::create_base64_module());
@@ -167,13 +182,6 @@ pub fn get_stdlib() -> crate::ast::ValueMap {
     stdlib.insert("dom".to_string(), dom::create_dom_module());
     // `peg`'s native matching core: internal, `peg.ol` its only caller
     stdlib.insert("__peg".to_string(), peg::create_module());
-    // OVM extension modules (ods, ...) contribute their namespaces through
-    // the registry, so both tiers and the stdlib agree on one module set.
-    for module in crate::native::registered_modules() {
-        for (name, value) in module.namespaces() {
-            stdlib.insert(name, value);
-        }
-    }
     stdlib
 }
 

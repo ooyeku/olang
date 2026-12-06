@@ -1,0 +1,22 @@
+[package]
+name = "olang-ext-demo"
+version = "1.2.0"
+edition = "2024"
+publish = false
+description = "A Rust extension (fastmath) and the olang that carries it: what `olang ext build` makes, built by hand, and its tests."
+
+[features]
+default = ["native", "full"]
+native = ["olang/native"]
+full = ["olang/full"]
+
+[dependencies]
+olang = { path = "..", default-features = false }
+olang-ext = { path = "../olang-ext" }
+
+[[bin]]
+name = "olang-demo"
+path = "src/bin/olang-demo.rs"
+
+[dev-dependencies]
+tempfile = "3"

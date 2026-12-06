@@ -250,28 +250,40 @@ pub trait OvmModule: Send + Sync {
     }
 }
 
-/// Every compiled-in module. Cargo features decide the set; registration
-/// is static so both tiers observe the identical registry with no locks.
-#[allow(clippy::vec_init_then_push)] // push sites are cfg-gated per module
+/// Every module: the compiled-in ones (Cargo features decide the set) and
+/// a project's Rust extensions. Built once, so both tiers observe the
+/// identical registry with no locks.
 pub fn registered_modules() -> &'static [Arc<dyn OvmModule>] {
     static MODULES: LazyLock<Vec<Arc<dyn OvmModule>>> = LazyLock::new(|| {
-        #[allow(unused_mut)]
-        let mut modules: Vec<Arc<dyn OvmModule>> = Vec::new();
-        modules.push(Arc::new(crate::ods::OdsModule));
-        modules.push(Arc::new(crate::ods::StatsModule));
-        modules.push(Arc::new(crate::ods::PlotModule));
-        modules.push(Arc::new(crate::ods::LearnModule));
-        modules.push(Arc::new(crate::ods::MatModule));
-        // Operators for Date values only — the `dates` builtin namespace
-        // itself dispatches through the stdlib path.
-        modules.push(Arc::new(crate::stdlib::dates::DatesModule));
-        // Operators for BigInt values — same arrangement as dates.
-        modules.push(Arc::new(crate::stdlib::bigint::BigIntModule));
-        // `==` for pmap, pvec and psorted against Maps and Lists.
-        modules.push(Arc::new(crate::stdlib::persistent::PersistentModule));
+        // From here on the module set is fixed: a project's Rust
+        // extensions (crate::ext) are installed before anything runs.
+        crate::ext::freeze();
+        let mut modules = compiled_modules();
+        modules.extend(crate::ext::modules());
         modules
     });
     &MODULES
+}
+
+/// The modules compiled into olang itself, without a project's
+/// extensions.
+#[allow(clippy::vec_init_then_push)] // push sites are cfg-gated per module
+pub fn compiled_modules() -> Vec<Arc<dyn OvmModule>> {
+    #[allow(unused_mut)]
+    let mut modules: Vec<Arc<dyn OvmModule>> = Vec::new();
+    modules.push(Arc::new(crate::ods::OdsModule));
+    modules.push(Arc::new(crate::ods::StatsModule));
+    modules.push(Arc::new(crate::ods::PlotModule));
+    modules.push(Arc::new(crate::ods::LearnModule));
+    modules.push(Arc::new(crate::ods::MatModule));
+    // Operators for Date values only — the `dates` builtin namespace
+    // itself dispatches through the stdlib path.
+    modules.push(Arc::new(crate::stdlib::dates::DatesModule));
+    // Operators for BigInt values — same arrangement as dates.
+    modules.push(Arc::new(crate::stdlib::bigint::BigIntModule));
+    // `==` for pmap, pvec and psorted against Maps and Lists.
+    modules.push(Arc::new(crate::stdlib::persistent::PersistentModule));
+    modules
 }
 
 pub fn module_named(name: &str) -> Option<&'static Arc<dyn OvmModule>> {

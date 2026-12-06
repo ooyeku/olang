@@ -1,7 +1,9 @@
 """Write a crates.io copy of olang's committed tree: the `olang` package
 published as `olangc` (binary and library still `olang`), `olang-ods` as
-`olangc-ods`, and olang's patched copy of `im` (vendor/im, which the
-cycle collector needs: vendor/im/OLANG.md) as `olangc-im`, since a
+`olangc-ods`, `olang-ext` and `olang-ext-macros` under their own names
+(what an extension crate depends on, in lockstep with olang), and olang's patched copy of `im`
+(vendor/im, which the cycle collector needs: vendor/im/OLANG.md) as
+`olangc-im`, since a
 `[patch]` does not reach a crate installed from crates.io. The
 repository's manifests are not touched."""
 import re, subprocess, sys, pathlib, shutil
@@ -20,6 +22,15 @@ if "\n[lib]" not in t:
     t = t.replace("\n[dependencies]", '\n[lib]\nname = "olang_ods"\n\n[dependencies]', 1)
 t = re.sub(r'^\[package\]\n', '[package]\nhomepage = "https://olang.dev"\n', t, count=1, flags=re.M)
 ods.write_text(t)
+
+# the extension API and its attributes: their own names, olang's version
+for crate in ["olang-ext", "olang-ext-macros"]:
+    p = out/crate/"Cargo.toml"
+    t = p.read_text()
+    t = re.sub(r'^version = "[^"]+"', f'version = "{ver}"', t, count=1, flags=re.M)
+    t = re.sub(r'^\[package\]\n', '[package]\nhomepage = "https://olang.dev"\n', t, count=1, flags=re.M)
+    t = re.sub(r'olang-ext-macros = \{ path = "../olang-ext-macros", version = "[^"]+" \}', f'olang-ext-macros = {{ path = "../olang-ext-macros", version = "={ver}" }}', t, count=1)
+    p.write_text(t)
 
 # olang's copy of im, under a name of its own; the library is still `im`
 im = out/"vendor/im/Cargo.toml"
@@ -43,13 +54,15 @@ b.write_text(t.replace('        "im" => {', '        "im" | "olangc-im" => {', 1
 m = out/"Cargo.toml"
 t = m.read_text()
 t = t.replace('name = "olang"\n', 'name = "olangc"\n', 1)
-t = re.sub(r'^members = \[.*\]', 'members = [".", "olang-ods", "vendor/im"]', t, count=1, flags=re.M)
+t = re.sub(r'^members = \[.*\]', 'members = [".", "olang-ods", "olang-ext", "olang-ext-macros", "vendor/im"]', t, count=1, flags=re.M)
 assert 'im = { version = "15.1", features = ["serde"] }' in t and 'im = { path = "vendor/im" }\n' in t
 t = t.replace('im = { version = "15.1", features = ["serde"] }', f'im = {{ package = "olangc-im", version = "={ver}", path = "vendor/im", features = ["serde"] }}', 1)
 t = t.replace('im = { path = "vendor/im" }\n', '', 1)
 t = re.sub(r'^description = .*$', 'description = "olang is a general-purpose programming language with a large standard library. Installs the `olang` command."', t, count=1, flags=re.M)
 t = t.replace('repository = "https://github.com/ooyeku/olang"', 'repository = "https://github.com/ooyeku/olang"\nhomepage = "https://olang.dev"\ndocumentation = "https://olang.dev/book/"\ninclude = ["src/**/*", "build.rs", "grammar.pest", "README.md", "LICENSE", "Cargo.toml"]', 1)
 t = t.replace('olang-ods = { path = "olang-ods",', f'olang-ods = {{ package = "olangc-ods", version = "={ver}", path = "olang-ods",', 1)
+assert 'olang-ext = { path = "olang-ext", version = "' in t
+t = re.sub(r'olang-ext = \{ path = "olang-ext", version = "[^"]+" \}', f'olang-ext = {{ version = "={ver}", path = "olang-ext" }}', t, count=1)
 # the binary and the library keep their names
 t = t.replace("\n[features]", '\n[lib]\nname = "olang"\npath = "src/lib.rs"\n\n[[bin]]\nname = "olang"\npath = "src/main.rs"\n\n[features]', 1)
 m.write_text(t)

@@ -36,6 +36,7 @@ pub mod diag_source; // A printed diagnostic's source: columns in characters (OL
 pub mod effects;
 pub mod errtrace; // Where a caught error went: its frames, file and line each
 pub mod expand;
+pub mod ext; // Rust extensions a project builds into its olang (olang-ext)
 pub mod heap_profile; // What holds the heap, by site: `runtime.heap()`, `olang memory`
 pub mod help;
 pub mod home;
@@ -88,6 +89,8 @@ pub mod vfs;
 // Re-export commonly used types
 pub use ast::{Expr, Program, Value};
 pub use interpreter::Interpreter;
+/// The extension API, for a project's own olang (`olang ext build`).
+pub use olang_ext;
 pub use ovm::OvmValue;
 pub use parser::Parser;
 #[cfg(feature = "native")]

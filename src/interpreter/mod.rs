@@ -7016,10 +7016,12 @@ the function it shadows is the usual cause; `olang check` names the parameter",
     /// Called from builtin dispatch alongside the gate; a no-op (one branch)
     /// when `--trace-caps` is off.
     pub fn record_caps_use(&mut self, full_name: &str) {
-        if let Some(trace) = self.caps_trace.as_ref()
-            && let Some(u) = crate::caps::required(full_name)
-        {
-            trace.lock().unwrap().insert(u);
+        if let Some(trace) = self.caps_trace.as_ref() {
+            if let Some(uses) = crate::ext::caps_of(full_name) {
+                trace.lock().unwrap().extend(uses.iter().copied());
+            } else if let Some(u) = crate::caps::required(full_name) {
+                trace.lock().unwrap().insert(u);
+            }
         }
     }
 

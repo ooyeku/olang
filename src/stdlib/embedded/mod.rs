@@ -99,6 +99,16 @@ pub fn is_public(name: &str) -> bool {
     is_embedded(name) && !PARTS.contains(&name)
 }
 
+/// The embedded modules of the advertised surface: names an extension
+/// cannot take.
+pub fn public_names() -> Vec<&'static str> {
+    MODULES
+        .iter()
+        .map(|(n, _)| *n)
+        .filter(|n| !PARTS.contains(n))
+        .collect()
+}
+
 /// All embedded module names (for REPL help/completion).
 pub fn names() -> Vec<&'static str> {
     MODULES.iter().map(|(n, _)| *n).collect()

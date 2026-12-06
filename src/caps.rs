@@ -998,7 +998,17 @@ pub fn check(caps: &Caps, full_name: &str) -> Option<&'static str> {
     // gated function was added to one and not the other, and the gate
     // silently allowed what the profiler was already reporting as an
     // effect. One classification, two questions asked of it.
-    match required(full_name)? {
+    // A Rust extension's function may declare more than one capability,
+    // and is refused when any of them is not granted.
+    if let Some(uses) = crate::ext::caps_of(full_name) {
+        return uses.iter().find_map(|u| denied(caps, *u));
+    }
+    denied(caps, required(full_name)?)
+}
+
+/// The capability `u` names, when `caps` does not grant it.
+fn denied(caps: &Caps, u: CapUse) -> Option<&'static str> {
+    match u {
         CapUse::FsRead => match caps.fs {
             FsCap::Full | FsCap::Read => None,
             FsCap::None => Some("fs"),

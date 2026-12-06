@@ -857,7 +857,10 @@ fn resolve_method(home: &str, type_name: &str, method: &str) -> Option<&'static 
             None => open.then_some(full),
         }
     };
-    if let Some(full) = try_module(home, OPEN_HOMES.contains(&home)) {
+    // A Rust extension's module is open too: a value of its type takes
+    // every one of its functions as a method (src/ext.rs).
+    let open = OPEN_HOMES.contains(&home) || crate::ext::is_extension(home);
+    if let Some(full) = try_module(home, open) {
         return Some(full);
     }
     borrowed_modules(type_name)
