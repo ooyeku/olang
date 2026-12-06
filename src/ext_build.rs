@@ -555,12 +555,15 @@ mod tests {
             main.clone(),
         ];
         assert_eq!(handoff(&build), Handoff::Run);
-        // a built olang, stamped with what olang.toml lists now
-        let bin_dir = dir.path().join(DIR).join("bin");
+        // a built olang, stamped with what olang.toml lists now; the
+        // hand-off names the project by its canonical folder (on macOS
+        // the temporary folder is reached through the /var symlink)
+        let root = dir.path().canonicalize().unwrap();
+        let bin_dir = root.join(DIR).join("bin");
         std::fs::create_dir_all(&bin_dir).unwrap();
         let bin = bin_dir.join(exe("olang"));
         std::fs::write(&bin, "").unwrap();
-        let exts = extensions(dir.path()).unwrap();
+        let exts = extensions(&root).unwrap();
         let stamp = stamp_text(
             &exts,
             &Source::CratesIo("x".into()),
