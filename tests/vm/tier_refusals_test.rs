@@ -506,13 +506,13 @@ fn the_test_runner_filters_times_and_keeps_a_named_file_to_its_own_blocks() {
         "a_first/early.ol",
         "use lib.helper { twice }\ntest \"early importer\" { assert_eq(twice(1), 2) }\n",
     );
-    let (out, _, code) = olang(&ws, &["test", "."]);
+    let (out, _, code) = olang(&ws, &["test", ".", "--verbose"]);
     assert_eq!(code, 0, "{out}");
     assert!(out.contains("4 passed, 0 failed"), "{out}");
     assert_eq!(out.matches("helper doubles").count(), 1, "{out}");
     std::fs::remove_dir_all(ws.join("a_first")).unwrap();
     // --only: one block, and only its file is named.
-    let (out, _, code) = olang(&ws, &["test", ".", "--only", "rate limit"]);
+    let (out, _, code) = olang(&ws, &["test", ".", "--only", "rate limit", "--verbose"]);
     assert_eq!(code, 0, "{out}");
     assert!(out.contains("1 passed, 0 failed"), "{out}");
     assert!(

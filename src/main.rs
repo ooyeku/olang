@@ -419,6 +419,11 @@ enum Commands {
         /// Seeds each sim test block runs (a block that runs worlds; default 3)
         #[arg(long, value_name = "N")]
         seeds: Option<u64>,
+        /// List every test block as it runs, passing or not, with what the
+        /// files print as they print it (by default only failures show,
+        /// each with its file's output)
+        #[arg(short, long)]
+        verbose: bool,
     },
 
     /// Compile a program to a self-contained executable
@@ -1001,6 +1006,7 @@ fn run() -> i32 {
             fail_if_none,
             params,
             seeds,
+            verbose,
         }) => {
             if let Some(n) = seeds {
                 olang::sim::set_test_seeds(n);
@@ -1040,6 +1046,9 @@ fn run() -> i32 {
                 if deps {
                     argv.push("--deps".to_string());
                 }
+                if verbose {
+                    argv.push("--verbose".to_string());
+                }
                 let dir = if target.is_dir() {
                     target.clone()
                 } else {
@@ -1063,6 +1072,7 @@ fn run() -> i32 {
                     json: format == "json",
                     record_args,
                     fail_if_none,
+                    verbose,
                 },
             )
         }

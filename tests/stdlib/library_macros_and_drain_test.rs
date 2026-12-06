@@ -93,7 +93,7 @@ fn an_imported_modules_tests_run_once_per_invocation() {
             ),
         );
     }
-    let (out, err, rc) = olang(&ws, &["test", "."]);
+    let (out, err, rc) = olang(&ws, &["test", ".", "--verbose"]);
     assert_eq!(rc, 0, "{out}{err}");
     // Three own tests plus the shared module's one, not three of it.
     assert!(out.contains("4 passed, 0 failed"), "{out}");

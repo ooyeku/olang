@@ -332,12 +332,16 @@ fn a_parse_error_and_a_file_error_end_their_file() {
 }
 
 #[test]
-fn the_human_output_is_unchanged() {
+fn the_verbose_listing_is_unchanged() {
     let dir = project(
         "human",
         &[("lib/calc.ol", CALC), ("tests/calc_test.ol", TESTS)],
     );
-    let (code, out, _) = olang(&dir, &["test", "tests/calc_test.ol"], &[("NO_COLOR", "1")]);
+    let (code, out, _) = olang(
+        &dir,
+        &["test", "--verbose", "tests/calc_test.ol"],
+        &[("NO_COLOR", "1")],
+    );
     assert_eq!(code, 1);
     assert!(!out.contains("{\"event\""), "{out}");
     let lines: Vec<&str> = out.lines().collect();

@@ -195,12 +195,15 @@ fn header(source: &str) -> Header {
     h
 }
 
-/// Runs `olang [test] file` in the fixture's folder: stdout and
-/// the exit status. Error text goes to stderr and is not contract.
+/// Runs `olang [test --verbose] file` in the fixture's folder: stdout
+/// and the exit status. Error text goes to stderr and is not contract.
+/// A test fixture runs `--verbose`: by default `olang test` shows what a
+/// file prints only under its failures, and the promise is that the
+/// program prints it.
 fn run(fx: &Fixture, h: &Header) -> (String, i32) {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_olang"));
     if h.test {
-        cmd.arg("test");
+        cmd.arg("test").arg("--verbose");
     }
     let out = cmd
         .arg(fx.file.file_name().unwrap())

@@ -239,7 +239,7 @@ fn test_blocks_run_and_fail_on_their_line() {
         &ws.join("sub/b.olmd"),
         "# b\n\n```olang\ntest \"in a notebook\" { assert_eq(2, 2) }\n```\n",
     );
-    let out = run_in(&ws, &["test", "."]);
+    let out = run_in(&ws, &["test", ".", "--verbose"]);
     assert!(out.status.success(), "{}", stdout(&out));
     let text = stdout(&out);
     assert!(
@@ -368,7 +368,7 @@ fn the_capabilities_grant_is_enforced_and_fail_closed() {
         &ws.join("t.olmd"),
         "---\ncapabilities:\n  fs: read\n  net: false\n---\n\n```olang\ntest \"the grant\" {\n    println(show(caps.granted()))\n}\n```\n",
     );
-    let out = run_in(&ws, &["test", "t.olmd"]);
+    let out = run_in(&ws, &["test", "t.olmd", "--verbose"]);
     assert!(
         stdout(&out).contains("\"fs\": \"read\", \"net\": false, \"proc\": false"),
         "{}",

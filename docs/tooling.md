@@ -155,6 +155,7 @@ olang test --deps       # the dependencies' blocks too
 olang test lib/calc.ol tests/calc_test.ol   # several files (or directories) in one run, each once
 olang test --format json tests/            # the run as line-delimited events, for an editor
 olang test tests/ --seeds 50   # a block that runs simulated worlds tries 50 seeds (default 3)
+olang test --verbose    # every block as it runs, and what the files print as they print it
 ```
 
 A *test file* is any `.ol` file containing a top-level `test "name" { ... }`
@@ -239,14 +240,37 @@ passes it: `testing.snapshot(name, value, { update: true })`. It is
 for the long HTML and SVG strings a test would otherwise inline; commit
 the directory.
 
+The report shows what failed and little else. A passing file says
+nothing. What a file prints while it runs (`print`, logs, stderr) is
+held, and shown only when one of its blocks fails or the file itself
+does, under its failures. Each failure names the file, the block and
+the message; the run ends with every failure again, one a line, and a
+line of totals, so they are on screen when it ends. A run where
+everything passes prints the totals line alone:
+
+```text
+  ✗ tests/math_test.ol: deliberately red
+      Runtime error: wrong on purpose
+  output of tests/math_test.ol:
+    computing the double of 21
+────────────────────────────────────────
+  ✗ tests/math_test.ol: deliberately red
+  2 passed, 1 failed  (2 test files, 35ms)
+```
+
+`--verbose` (`-v`) lists every block as it runs, under its file's name,
+with what the files print as they print it:
+
 ```text
 examples/language/markdown/main.ol
   ✓ markdown conversion
 tests/math_test.ol
+computing the double of 21
   ✓ doubling works
   ✗ deliberately red
       Runtime error: wrong on purpose
 ────────────────────────────────────────
+  ✗ tests/math_test.ol: deliberately red
   2 passed, 1 failed  (2 test files, 35ms)
 ```
 

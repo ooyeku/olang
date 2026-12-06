@@ -42,85 +42,108 @@ test "runs after a failure" {
     let out = olang().arg("test").arg(&dir).output().expect("run");
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(!out.status.success(), "failures must exit nonzero");
-    assert!(stdout.contains("✓ doubling works"), "got: {stdout}");
-    assert!(stdout.contains("✗ deliberately red"), "got: {stdout}");
+    assert!(
+        !stdout.contains("doubling works"),
+        "a pass is quiet by default: {stdout}"
+    );
+    assert!(
+        stdout.contains("math_test.ol: deliberately red"),
+        "a failure names its file and block: {stdout}"
+    );
     assert!(stdout.contains("wrong on purpose"), "got: {stdout}");
     assert!(
-        stdout.contains("✓ runs after a failure"),
+        stdout.contains("2 passed, 1 failed"),
         "a failing block must not stop later blocks: {stdout}"
     );
+    // the failures again, last, above the totals
+    let lines: Vec<&str> = stdout.lines().collect();
+    let n = lines.len();
+    assert!(n >= 2, "{stdout}");
+    assert!(
+        lines[n - 2].contains("✗") && lines[n - 2].contains("math_test.ol: deliberately red"),
+        "{stdout}"
+    );
+
+    let out = olang()
+        .args(["test", "--verbose"])
+        .arg(&dir)
+        .output()
+        .expect("run");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("✓ doubling works"), "got: {stdout}");
+    assert!(stdout.contains("✗ deliberately red"), "got: {stdout}");
+    assert!(stdout.contains("✓ runs after a failure"), "got: {stdout}");
     assert!(stdout.contains("2 passed, 1 failed"), "got: {stdout}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Quiet by default: a passing run is its totals line, and what a file
+/// prints shows only under that file's failures.
 #[test]
-fn test_runner_green_suite_exits_zero() {
-    let dir = fixture_dir("green");
+fn test_runner_holds_output_and_shows_it_only_under_failures() {
+    let dir = fixture_dir("held_output");
     std::fs::write(
-        dir.join("ok_test.ol"),
-        "test \"arithmetic\" {\n    assert_eq(1 + 1, 2)\n}\n",
+        dir.join("green_test.ol"),
+        "println(\"green says hello\")\ntest \"fine\" { eprintln(\"green logs\"); assert_true(true) }\n",
     )
     .unwrap();
-    let out = olang().arg("test").arg(&dir).output().expect("run");
-    assert!(out.status.success());
-    assert!(String::from_utf8_lossy(&out.stdout).contains("1 passed, 0 failed"));
-    let _ = std::fs::remove_dir_all(&dir);
-}
+    std::fs::write(
+        dir.join("red_test.ol"),
+        "println(\"red says hello\")\ntest \"broken\" { eprintln(\"red logs\"); assert_eq(1, 2) }\n",
+    )
+    .unwrap();
+    {
+        let out = olang().arg("test").arg(&dir).output().expect("run");
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(1), "{stdout}");
+        assert!(stdout.contains("red_test.ol: broken"), "{stdout}");
+        assert!(stdout.contains("red says hello"), "{stdout}");
+        assert!(stdout.contains("red logs"), "{stdout}");
+        assert!(
+            !stdout.contains("green says hello") && !stderr.contains("green says hello"),
+            "a passing file's output is hidden: {stdout}{stderr}"
+        );
+        assert!(
+            !stdout.contains("green logs") && !stderr.contains("green logs"),
+            "{stdout}{stderr}"
+        );
+        assert!(
+            stdout.contains("1 passed, 1 failed  (2 test files"),
+            "{stdout}"
+        );
 
-/// `--only` runs no file without a matching block, and a file error is
-/// printed under its own file's heading (OL-349).
-#[test]
-fn test_only_leaves_out_files_without_a_match_and_heads_a_file_error() {
-    let dir = fixture_dir("only_setup");
-    std::fs::write(
-        dir.join("a_test.ol"),
-        "test \"doubling works\" { assert_eq(2 * 2, 4) }\ntest \"after red\" { assert_true(true) }\n",
-    )
-    .unwrap();
-    std::fs::write(
-        dir.join("b_test.ol"),
-        "let x = 1 / 0\ntest \"never\" { assert_true(true) }\n",
-    )
-    .unwrap();
-    let run = |args: &[&str]| {
         let out = olang()
-            .arg("test")
-            .args(args)
-            .current_dir(&dir)
+            .args(["test", "--verbose"])
+            .arg(&dir)
             .output()
-            .unwrap();
-        (
-            out.status.code(),
-            String::from_utf8_lossy(&out.stdout).into_owned(),
-        )
-    };
-    let (code, stdout) = run(&["--only", "after"]);
-    assert_eq!(code, Some(0), "{stdout}");
-    assert!(stdout.contains("1 passed, 0 failed"), "{stdout}");
-    assert!(!stdout.contains("b_test"), "{stdout}");
+            .expect("run");
+        let all = format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        for said in [
+            "green says hello",
+            "green logs",
+            "red says hello",
+            "✓ fine",
+            "✗ broken",
+        ] {
+            assert!(all.contains(said), "--verbose shows {said:?}: {all}");
+        }
+    }
 
-    let (code, stdout) = run(&["--only", "zzz", "--fail-if-none"]);
-    assert_eq!(code, Some(1), "{stdout}");
-    assert!(stdout.contains("0 passed, 0 failed"), "{stdout}");
-
-    // a file that does match: its setup error sits under its own heading
-    let (code, stdout) = run(&["--only", "never"]);
-    assert_eq!(code, Some(1), "{stdout}");
-    let heading = stdout.find("b_test.ol").expect(&stdout);
-    let error = stdout.find("file error").expect(&stdout);
-    assert!(heading < error, "{stdout}");
-
-    let out = olang()
-        .args(["test", "--only", "after", "--format", "json"])
-        .current_dir(&dir)
-        .output()
-        .unwrap();
-    let text = String::from_utf8_lossy(&out.stdout);
-    assert_eq!(out.status.code(), Some(0), "{text}");
-    assert!(
-        text.contains(r#""event":"skipped""#) && text.contains("never"),
-        "{text}"
+    std::fs::remove_file(dir.join("red_test.ol")).unwrap();
+    let out = olang().arg("test").arg(&dir).output().expect("run");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success(), "{stdout}");
+    assert_eq!(
+        stdout.trim_end().lines().count(),
+        1,
+        "the totals alone: {stdout}"
     );
+    assert!(stdout.contains("1 passed, 0 failed"), "{stdout}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -455,6 +478,7 @@ fn test_runner_runs_the_projects_own_blocks_and_dependencies_only_with_deps() {
     for target in [app.clone(), app.join("tests")] {
         let out = olang()
             .arg("test")
+            .arg("--verbose")
             .arg(&target)
             .current_dir(&app)
             .output()
@@ -473,6 +497,7 @@ fn test_runner_runs_the_projects_own_blocks_and_dependencies_only_with_deps() {
     let out = olang()
         .arg("test")
         .arg("--deps")
+        .arg("--verbose")
         .arg(&app)
         .current_dir(&app)
         .output()

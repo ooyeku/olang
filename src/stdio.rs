@@ -159,6 +159,14 @@ pub fn set_panic_hook() {
             crate::contain::note(crate::contain::describe(info));
             return;
         }
+        // What a capture held (`olang test` holds a file's output) is said
+        // first: the process ends here, and the report belongs after it.
+        if capturing() {
+            let mut lock = io::stderr().lock();
+            for (_, text) in capture_end() {
+                let _ = lock.write_all(text.as_bytes());
+            }
+        }
         let payload = info.payload();
         let message = if let Some(m) = payload.downcast_ref::<&str>() {
             (*m).to_string()
