@@ -17,6 +17,7 @@ use crate::ast::{BinaryOp, BuiltinFunction, Value, ValueMap};
 use crate::caps::CapUse;
 use crate::native::{NativeHandle, NativeObject, OvmModule};
 use olang_ext::{Args, Cap, Ctx, ExtValue, Module, Obj};
+use rustc_hash::FxHashMap;
 use std::any::Any;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -30,13 +31,17 @@ static EXTENSIONS: OnceLock<Vec<Arc<Installed>>> = OnceLock::new();
 /// leave the two tiers' view of the module set different.
 static FROZEN: AtomicBool = AtomicBool::new(false);
 
+/// Every installed function's capabilities, by full name
+/// (`image.resize`). The gate asks this for every call that is not the
+/// stdlib's, so it is one hash lookup.
+static CAPS_BY_FULL_NAME: OnceLock<FxHashMap<&'static str, &'static [CapUse]>> = OnceLock::new();
+
 /// An installed module, with what dispatch needs ready.
 pub struct Installed {
     module: Module,
-    /// Each function's full name (`image.resize`), for errors and `Ctx`.
-    full_names: HashMap<&'static str, &'static str>,
-    /// Each function's capabilities, by full name.
-    caps: HashMap<&'static str, Vec<CapUse>>,
+    /// Each function's index in `module.funcs` and its full name
+    /// (`image.resize`, for errors and `Ctx`), by its short name.
+    funcs_by_name: FxHashMap<&'static str, (usize, &'static str)>,
 }
 
 /// Which module owns each extension type, by `typeof` name: its methods
@@ -54,6 +59,7 @@ pub fn install(modules: Vec<Module>) -> Result<(), String> {
     let reserved = reserved_names();
     let mut owners: HashMap<&'static str, &'static str> = HashMap::new();
     let mut installed = Vec::new();
+    let mut caps_by_full_name: FxHashMap<&'static str, &'static [CapUse]> = FxHashMap::default();
     for m in modules {
         m.validate()?;
         if reserved.contains(m.name) {
@@ -76,22 +82,22 @@ pub fn install(modules: Vec<Module>) -> Result<(), String> {
                 ));
             }
         }
-        let mut full_names = HashMap::new();
-        let mut caps = HashMap::new();
-        for f in &m.funcs {
+        let mut funcs_by_name = FxHashMap::default();
+        for (index, f) in m.funcs.iter().enumerate() {
             let full: &'static str = Box::leak(format!("{}.{}", m.name, f.name).into_boxed_str());
-            full_names.insert(f.name, full);
-            caps.insert(full, m.caps_of(f).into_iter().map(cap_use).collect());
+            let caps: Vec<CapUse> = m.caps_of(f).into_iter().map(cap_use).collect();
+            funcs_by_name.insert(f.name, (index, full));
+            caps_by_full_name.insert(full, Box::leak(caps.into_boxed_slice()));
         }
         installed.push(Arc::new(Installed {
             module: m,
-            full_names,
-            caps,
+            funcs_by_name,
         }));
     }
     EXTENSIONS
         .set(installed)
         .map_err(|_| "extensions are already installed".to_string())?;
+    let _ = CAPS_BY_FULL_NAME.set(caps_by_full_name);
     let _ = TYPE_OWNERS.set(owners);
     Ok(())
 }
@@ -147,12 +153,7 @@ pub(crate) fn modules() -> Vec<Arc<dyn OvmModule>> {
 /// The capabilities the extension function `full_name` needs, or None
 /// when it is not one. The gate asks this after the stdlib's own table.
 pub fn caps_of(full_name: &str) -> Option<&'static [CapUse]> {
-    let (module, _) = full_name.split_once('.')?;
-    installed()
-        .iter()
-        .find(|i| i.module.name == module)
-        .and_then(|i| i.caps.get(full_name))
-        .map(Vec::as_slice)
+    CAPS_BY_FULL_NAME.get()?.get(full_name).copied()
 }
 
 fn cap_use(c: Cap) -> CapUse {
@@ -214,10 +215,10 @@ impl OvmModule for Adapter {
 
     fn dispatch(&self, func: &str, args: Vec<Value>) -> Result<Value, String> {
         let m = &self.0.module;
-        let Some(f) = m.find(func) else {
+        let Some(&(index, full)) = self.0.funcs_by_name.get(func) else {
             return Err(format!("{} has no function {func}", m.name));
         };
-        let full = self.0.full_names[f.name];
+        let f = &m.funcs[index];
         let (least, most) = (f.required(), f.params.len());
         if args.len() < least || args.len() > most {
             let n = if least == most {
