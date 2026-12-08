@@ -1886,10 +1886,12 @@ const APP_SCRIPT: &str = r#"
     bind();
   }
   var pending = null, busy = false;
+  var tokenTag = document.querySelector('meta[name="olang-app-token"]');
+  var token = tokenTag ? tokenTag.content : '';
   function post(path, body) {
     if (busy) { pending = [path, body]; return; }
     busy = true; main.classList.add('busy');
-    fetch(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+    fetch(path, { method: 'POST', headers: { 'content-type': 'application/json', 'x-olang-app-token': token }, body: JSON.stringify(body) })
       .then(function (r) { return r.json(); })
       .then(function (r) { apply(r.data || r); })
       .catch(function () {})
@@ -2102,7 +2104,8 @@ pub fn write_app(
 const APP_MAIN: &str = r#"//! {TITLE}: {STEM}.olmd published as an app (`olang notebook app`).
 //! The notebook's kernel runs it; moving a control or changing a param
 //! runs again only what reads it, and the page swaps those outputs in.
-//! Local only: nothing here is deployed.
+//! Local only: nothing here is deployed. Each run makes a new token that
+//! only its own page carries; a change without it is refused.
 //!
 //!     olang run main.ol [port]
 
@@ -2112,6 +2115,10 @@ let HERE = match fs.real_path(os.args()[0]) { Ok(p) => fs.dirname(p), Err(e) => 
 let SPEC = unwrap(json.parse(unwrap(fs.read_file(fs.join(HERE, "notebook.json")))))
 let PORT = if len(os.args()) > 1 => unwrap(str.parse_int(os.args()[1])) else => SPEC.port
 let OLANG = match os.exe_path() { Ok(p) => p, Err(e) => "olang" }
+// This run's secret: the page it serves carries it, and every change
+// must send it back (another program on this machine never sees it).
+let APP_TOKEN = crypto.random_hex(32)
+let APP_TOKEN_HEADER = "x-olang-app-token"
 
 // One request to the kernel, its reply (what it says in between skipped).
 fn ask(k, id, req) = {
@@ -2276,7 +2283,8 @@ fn body(req) = match json.parse(req.body) { Ok(v) => v, Err(e) => #{} }
 // 127.0.0.1 or localhost at this port (a name of another site resolved
 // here is refused: DNS rebinding), and a change sent as JSON from the
 // app's own page (another site's page may post plain text to a local
-// port without asking; JSON it must ask first, and is not answered).
+// port without asking; JSON it must ask first, and is not answered), and
+// carrying this run's token, which only the page served here holds.
 fn local_host(req) = {
     let h = str.to_lower(map_get(req.headers ?? #{}, "host") ?? "")
     h == "127.0.0.1:" + to_string(PORT) || h == "localhost:" + to_string(PORT)
@@ -2287,7 +2295,13 @@ fn own_change(req) = {
     let ct = str.to_lower(map_get(hs, "content-type") ?? "")
     let origin = map_get(hs, "origin")
     local_host(req) && str.starts_with(ct, "application/json") && (origin == () || str.to_lower(origin) == "http://" + str.to_lower(map_get(hs, "host") ?? ""))
+        && crypto.secure_compare(sent_token(req), APP_TOKEN)
 }
+
+// The page with this run's token in its head, where its script reads it.
+fn with_token(html) = str.replace(html, "<head>", "<head>\n<meta name=\"olang-app-token\" content=\"" + APP_TOKEN + "\">")
+
+fn sent_token(req) = map_get(req.headers ?? #{}, APP_TOKEN_HEADER) ?? ""
 
 fn refused() = http.response(403, "refused: this app answers its own page on this machine only")
 
@@ -2295,7 +2309,7 @@ let routes = [
     route("GET", "/", (req, p) => {
         if !local_host(req) => refused() else => {
             let r = call(#{ "op": "page" })
-            if r.ok == true => http.response_with_headers(200, r.html, #{ "Content-Type": "text/html; charset=utf-8" })
+            if r.ok == true => http.response_with_headers(200, with_token(r.html), #{ "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" })
             else => http.response(500, (r.error ?? #{}).message ?? "the page could not be drawn")
         }
     }),

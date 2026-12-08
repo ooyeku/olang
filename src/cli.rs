@@ -2365,7 +2365,8 @@ fn notebook_command(action: NotebookAction) -> i32 {
             };
             let Some(web) = crate::notebook_export::web_sdk_dir(web.as_deref()) else {
                 eprintln!(
-                    "olang notebook app: web-sdk is not found: give it with --web DIR (olang's frameworks/web-sdk), WEB_SDK_DIR, or the shelf's `web`"
+                    "olang notebook app: web-sdk is not found. Name its folder (the one holding olang.toml and lib/server.ol), for example\n  olang notebook app {} --web ~/src/olang/frameworks/web-sdk\nor set WEB_SDK_DIR to it, or shelve it once (`otc shelf add <that folder>`).",
+                    file.display()
                 );
                 return 1;
             };

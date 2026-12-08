@@ -280,12 +280,26 @@ fn a_published_app_answers_its_own_page_on_this_machine_only() {
     );
     let me = format!("127.0.0.1:{port}");
     let own = format!("http://{me}");
+    let (code, page) = http(port, "GET", "/", &me, &[], "");
+    assert_eq!(code, 200, "{page}");
+    // the page carries this run's token, and its script sends it back
+    let token = page
+        .split("<meta name=\"olang-app-token\" content=\"")
+        .nth(1)
+        .and_then(|rest| rest.split('"').next())
+        .unwrap_or("")
+        .to_string();
+    assert_eq!(
+        token.len(),
+        64,
+        "a 32-byte token in the page's head: {page}"
+    );
+    assert!(page.contains("'x-olang-app-token': token"), "{page}");
     let json = [
         ("Content-Type", "application/json"),
         ("Origin", own.as_str()),
+        ("X-Olang-App-Token", token.as_str()),
     ];
-    let (code, page) = http(port, "GET", "/", &me, &[], "");
-    assert_eq!(code, 200, "{page}");
     // another site's name resolved here (DNS rebinding): refused
     let evil = format!("evil.example:{port}");
     assert_eq!(http(port, "GET", "/", &evil, &[], "").0, 403);
@@ -328,6 +342,38 @@ fn a_published_app_answers_its_own_page_on_this_machine_only() {
             r#"{"cell":"c1","value":"1"}"#
         )
         .0,
+        403
+    );
+    // the app's own origin as JSON, but without this run's token (another
+    // program on this machine), or with a wrong one: refused
+    let own_json = [
+        ("Content-Type", "application/json"),
+        ("Origin", own.as_str()),
+    ];
+    assert_eq!(
+        http(port, "POST", "/api/rpc/nb.param", &me, &own_json, set).0,
+        403
+    );
+    assert_eq!(
+        http(
+            port,
+            "POST",
+            "/api/rpc/nb.set",
+            &me,
+            &[("Content-Type", "application/json")],
+            r#"{"cell":"c1","value":"1"}"#
+        )
+        .0,
+        403
+    );
+    let wrong = "0".repeat(64);
+    let wrong_token = [
+        ("Content-Type", "application/json"),
+        ("Origin", own.as_str()),
+        ("X-Olang-App-Token", wrong.as_str()),
+    ];
+    assert_eq!(
+        http(port, "POST", "/api/rpc/nb.param", &me, &wrong_token, set).0,
         403
     );
     // a param's value of more than one line never reaches the front matter
