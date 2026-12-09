@@ -3644,7 +3644,10 @@ removal came out of; a press in the lane is a `lens` event with `id`
 (characters within a line: a style's `bg` behind, its `underline` under,
 without restyling the text: a matching bracket, the find's matches, a
 problem), `scroll_to` `(line, seq)` (that line first in view, when
-`seq` is new), `track` `[(line, colour)]` (marks on its scroll bar's
+`seq` is new; with `glide: true` the view eases there over a quarter
+second, only the last three views of a long way, and jumps where motion
+is reduced; the wheel or a key stops it where it is), `track`
+`[(line, colour)]` (marks on its scroll bar's
 track, shown whether or not the thumb is, with the caret's line), and
 `past_end` (the share of a view it scrolls past its last line). A
 selection over lines is drawn as one shape: each row it covers whole,

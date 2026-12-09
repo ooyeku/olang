@@ -401,6 +401,8 @@ pub struct EditProps {
     /// How far past its last line the text scrolls, a share of the view
     /// (0: the last line at the bottom).
     pub past_end: f32,
+    /// A `scroll_to` eases to its line rather than jumping there.
+    pub glide: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -899,6 +901,7 @@ impl Scene {
                 spellcheck: get_bool(e, "spellcheck", what)?.unwrap_or(false),
                 track: get(e, "track").cloned(),
                 past_end: get_num(e, "past_end", what)?.unwrap_or(0.0).clamp(0.0, 1.0) as f32,
+                glide: get_bool(e, "glide", what)?.unwrap_or(false),
                 band: get(e, "band").and_then(|v| match v {
                     Value::Integer(i) if *i > 0 => Some(*i as usize),
                     _ => None,

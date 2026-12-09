@@ -258,6 +258,15 @@ pub struct RichEditor {
     pub decorations: Vec<(usize, usize, usize, u32)>,
     /// The program's `scroll_to` sequence last applied.
     pub scroll_seq: i64,
+    /// The program's `glide`: a `scroll_to` eases to its line rather
+    /// than jumping there.
+    pub glide: bool,
+    /// Where the view was when a `scroll_to` to glide came: the glide
+    /// starts there once the caret is followed and the view's end is
+    /// known (`follow_caret`).
+    glide_from: Option<f32>,
+    /// The view easing to where a `scroll_to` put it (`glide_step`).
+    gliding: Option<FieldGlide>,
     /// The first line in view last said (`viewport`), by its bucket.
     pub said_top: Option<usize>,
     /// Lenses: bands of drawn content under a line (a result, a value),
@@ -612,6 +621,38 @@ pub fn parse_decorations(v: Option<&Value>) -> Vec<(usize, usize, usize, u32)> {
 /// and the caret are let go (their measured heights stay).
 const KEEP_LAYOUTS: usize = 3000;
 
+/// How long a `scroll_to` glides (ms), eased out: long enough to see the
+/// text move, short enough that a run of them (an agent followed edit by
+/// edit) never falls behind.
+pub const FIELD_GLIDE_MS: f32 = 240.0;
+
+/// How far a glide travels at most, in views: a line further off is
+/// jumped to but for its last views, which glide (the text between is
+/// not laid out frame by frame).
+const FIELD_GLIDE_MOST_VIEWS: f32 = 3.0;
+
+/// A view easing from `from` to `to` (device pixels) since `start` (ms;
+/// NaN until the first frame after it was set takes the clock).
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct FieldGlide {
+    from: f32,
+    to: f32,
+    start: f64,
+}
+
+impl FieldGlide {
+    /// Where the view is at `now`, and whether it has arrived.
+    fn at(&self, now: f64) -> (f32, bool) {
+        let t = ((now - self.start) as f32 / FIELD_GLIDE_MS).clamp(0.0, 1.0);
+        if t >= 1.0 || !t.is_finite() {
+            return (self.to, true);
+        }
+        // ease out (cubic), as a wheel's notch glides
+        let p = 1.0 - (1.0 - t).powi(3);
+        (self.from + (self.to - self.from) * p, false)
+    }
+}
+
 fn char_at(s: &str, chars: usize) -> usize {
     // an ASCII prefix: a character is a byte (a code file, mostly)
     let probe = chars.min(s.len());
@@ -690,6 +731,9 @@ impl RichEditor {
             gutter: None,
             decorations: Vec::new(),
             scroll_seq: 0,
+            glide: false,
+            glide_from: None,
+            gliding: None,
             said_top: None,
             lenses: Vec::new(),
             said_hover: None,
@@ -2193,6 +2237,7 @@ impl RichEditor {
     /// Scroll to `y` (device pixels), within the text's reach: whether it
     /// moved.
     pub fn scroll_set(&mut self, y: f32, ts: &mut TextSystem) -> bool {
+        self.stop_glide();
         let max = self.max_scroll(self.view_h, ts);
         let before = self.scroll_y;
         self.scroll_y = snap_scroll(y.clamp(0.0, max), max);
@@ -2202,6 +2247,8 @@ impl RichEditor {
     }
 
     pub fn wheel(&mut self, dy: f32, ts: &mut TextSystem) -> bool {
+        // the person's wheel takes the view from a glide where it is
+        self.stop_glide();
         let max = self.max_scroll(self.view_h, ts);
         // the unrounded place, unless something else (the caret, a bar)
         // moved the text since
@@ -2329,6 +2376,11 @@ impl RichEditor {
             }
         }
         if self.follow && self.placed {
+            // the caret moved again (a key) while a glide went: it is
+            // followed from where the view is now
+            if self.glide_from.is_none() {
+                self.gliding = None;
+            }
             // the paragraphs between the old view and the caret are
             // estimates until laid out: the band scrolled to is laid out
             // and the caret found again until it holds still (a jump to
@@ -2375,6 +2427,29 @@ impl RichEditor {
                 }
             }
             self.follow = false;
+        }
+        // a `scroll_to` to glide: the view goes back to where it was and
+        // eases to where the line and the caret put it (`glide_step`)
+        if let Some(from) = self.glide_from.take()
+            && self.placed
+            && h > 0.0
+        {
+            let to = self.scroll_y;
+            let reach = h * FIELD_GLIDE_MOST_VIEWS;
+            let from = if (to - from).abs() > reach {
+                to - reach * (to - from).signum()
+            } else {
+                from
+            };
+            if (to - from).abs() >= 1.0 {
+                self.gliding = Some(FieldGlide {
+                    from,
+                    to,
+                    start: f64::NAN,
+                });
+                self.scroll_y = from;
+                self.scroll_exact = from;
+            }
         }
         // the view past the text's reach as estimated (a paragraph styled
         // again is a guess from its length until it is laid out, and one
@@ -2460,6 +2535,49 @@ impl RichEditor {
             Err(i) => i.saturating_sub(1),
         }
         .min(self.paras.len().saturating_sub(1))
+    }
+
+    /// Scroll so `line` is the first in view, easing there from where the
+    /// view is (`glide`), when the field is placed: a new field opens on
+    /// its line.
+    pub fn glide_to_line(&mut self, line: usize, ts: &mut TextSystem) {
+        let from = match self.gliding.take() {
+            // a glide under way: the next starts where this one is now
+            Some(g) if g.start.is_finite() => self.scroll_y,
+            Some(g) => g.from,
+            None => self.scroll_y,
+        };
+        self.scroll_to_line(line, ts);
+        if self.pending_line.is_none() {
+            self.glide_from = Some(from);
+        }
+    }
+
+    /// A glide's next step at `now` (ms): `None` with none going, else
+    /// whether it arrived.
+    pub fn glide_step(&mut self, now: f64) -> Option<bool> {
+        let g = self.gliding.as_mut()?;
+        if !g.start.is_finite() {
+            g.start = now;
+        }
+        let (y, done) = g.at(now);
+        self.scroll_y = y.round().max(0.0);
+        self.scroll_exact = self.scroll_y;
+        if done {
+            self.gliding = None;
+        }
+        Some(done)
+    }
+
+    /// Whether the view is easing to a `scroll_to`'s line.
+    pub fn is_gliding(&self) -> bool {
+        self.gliding.is_some()
+    }
+
+    /// A glide let go where it is (the person's wheel, a scroll bar).
+    fn stop_glide(&mut self) {
+        self.gliding = None;
+        self.glide_from = None;
     }
 
     /// Scroll so line `line` is the first in view.
@@ -2797,8 +2915,8 @@ pub fn delta_of(old: &str, now: &str) -> Delta {
 
 #[cfg(test)]
 mod rebase_tests {
-    use super::RichEditor;
-    use crate::stdlib::gui::text::{Font, system};
+    use super::{FIELD_GLIDE_MOST_VIEWS, FIELD_GLIDE_MS, RichEditor};
+    use crate::stdlib::gui::text::{Font, TextSystem, system};
     use std::sync::Arc;
 
     /// Sticky scopes are the program's, computed for the text as it was:
@@ -3118,5 +3236,66 @@ mod rebase_tests {
         assert!(ed.offer(&answer, Some(seen_rev), &mut ts));
         assert_eq!(ed.value(), "aBc");
         drop(seen);
+    }
+
+    /// A `scroll_to` with `glide`: the view starts where it was and eases
+    /// to where the jump would have put it, arriving after
+    /// `FIELD_GLIDE_MS`; a wheel lets the glide go where it is; a line
+    /// far off glides only its last views.
+    #[test]
+    fn a_scroll_to_glides_to_its_line() {
+        let mut ts = system().lock().unwrap_or_else(|e| e.into_inner());
+        let text = (0..2000)
+            .map(|i| format!("line {i}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let h = 300.0;
+        let frame = |ed: &mut RichEditor, ts: &mut TextSystem| {
+            ed.follow_caret(h, ts);
+            let _ = ed.visible(ed.scroll_y, ed.scroll_y + h, ts);
+        };
+        // where a jump puts the view
+        let mut jumped = RichEditor::new(&text, &Font::default(), Default::default());
+        jumped.set_geometry_keeping(400.0, 1.0, &mut ts);
+        frame(&mut jumped, &mut ts);
+        jumped.scroll_to_line(30, &mut ts);
+        frame(&mut jumped, &mut ts);
+        let to = jumped.scroll_y;
+        // past the view, and within a glide's reach
+        assert!(to > h && to < h * FIELD_GLIDE_MOST_VIEWS, "line 30 at {to}");
+        // a glide there: where it was at first, between halfway, there at the end
+        let mut ed = RichEditor::new(&text, &Font::default(), Default::default());
+        ed.set_geometry_keeping(400.0, 1.0, &mut ts);
+        frame(&mut ed, &mut ts);
+        ed.glide_to_line(30, &mut ts);
+        frame(&mut ed, &mut ts);
+        assert_eq!(ed.scroll_y, 0.0);
+        assert!(ed.is_gliding());
+        assert_eq!(ed.glide_step(1000.0), Some(false));
+        assert_eq!(ed.glide_step(1000.0 + FIELD_GLIDE_MS as f64 / 2.0), Some(false));
+        frame(&mut ed, &mut ts);
+        assert!(ed.scroll_y > 0.0 && ed.scroll_y < to, "halfway at {} of {to}", ed.scroll_y);
+        assert_eq!(ed.glide_step(1000.0 + FIELD_GLIDE_MS as f64), Some(true));
+        frame(&mut ed, &mut ts);
+        assert_eq!(ed.scroll_y, to);
+        assert!(!ed.is_gliding());
+        assert_eq!(ed.glide_step(2000.0), None);
+        // the wheel during a glide: the glide let go
+        ed.glide_to_line(0, &mut ts);
+        frame(&mut ed, &mut ts);
+        let _ = ed.glide_step(3000.0);
+        let _ = ed.glide_step(3000.0 + FIELD_GLIDE_MS as f64 / 2.0);
+        ed.wheel(-7.0, &mut ts);
+        assert!(!ed.is_gliding());
+        assert_eq!(ed.glide_step(4000.0), None);
+        // a line far off: jumped to but for its last views, which glide
+        ed.glide_to_line(1500, &mut ts);
+        frame(&mut ed, &mut ts);
+        let start = ed.scroll_y;
+        let _ = ed.glide_step(5000.0);
+        let _ = ed.glide_step(5000.0 + FIELD_GLIDE_MS as f64);
+        frame(&mut ed, &mut ts);
+        assert!(ed.scroll_y - start <= h * FIELD_GLIDE_MOST_VIEWS + 1.0, "from {start} to {}", ed.scroll_y);
+        assert!(ed.scroll_y > start);
     }
 }

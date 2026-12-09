@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- **A styled field's `glide`.** With `glide: true`, a field's `scroll_to`
+  eases the view to its line over 240 ms. A line further than three views
+  off is jumped to but for the last three, which glide; where motion is
+  reduced it jumps; the wheel, a scroll bar or a key stops the glide where
+  it is. Olang Studio glides to an agent's edit while following it.
+
 - **Rust extensions.** A project lists Rust crates under `[extensions]`
   in olang.toml (crates.io, git or path, as Cargo dependencies), and
   `olang ext build` builds the project its own olang with their modules

@@ -622,12 +622,18 @@ impl WinState {
                         r.band = props.band.unwrap_or(16).max(1);
                         r.track = super::rich::parse_track(props.track.as_ref());
                         r.past_end = props.past_end;
+                        r.glide = props.glide;
                         if let Some((line, seq)) = props.scroll_to
                             && seq != r.scroll_seq
                             && current
                         {
                             r.scroll_seq = seq;
-                            r.scroll_to_line(line.max(0) as usize, &mut ts);
+                            // eased there (`glide`), unless motion is reduced
+                            if r.glide && !self.settings.reduce_motion {
+                                r.glide_to_line(line.max(0) as usize, &mut ts);
+                            } else {
+                                r.scroll_to_line(line.max(0) as usize, &mut ts);
+                            }
                         }
                         if let Some((a, f, seq)) = props.select
                             && seq != r.select_seq
@@ -699,6 +705,7 @@ impl WinState {
                         r.band = props.band.unwrap_or(16).max(1);
                         r.track = super::rich::parse_track(props.track.as_ref());
                         r.past_end = props.past_end;
+                        r.glide = props.glide;
                         if let Some((a, f, seq)) = props.select {
                             r.select_seq = seq;
                             r.select_chars(a.max(0) as usize, f.max(0) as usize);
@@ -2364,6 +2371,7 @@ impl WinState {
     /// Before a frame: the regions gliding move on (each step said, as the
     /// wheel's are), and what has settled is let go.
     pub fn tick(&mut self, out: &mut Vec<Value>) {
+        self.tick_field_glides(out);
         if self.elastic.is_empty() {
             return;
         }
@@ -2416,9 +2424,59 @@ impl WinState {
         }
     }
 
+    /// Before a frame: the styled fields easing to a `scroll_to`'s line
+    /// move on; one arrived says its first line in view (`viewport`), as
+    /// the wheel does.
+    fn tick_field_glides(&mut self, out: &mut Vec<Value>) {
+        let now = self.clock_ms();
+        let mut arrived: Vec<String> = Vec::new();
+        for (k, ed) in self.editors.iter_mut() {
+            if let Some(r) = ed.rich_mut()
+                && let Some(done) = r.glide_step(now)
+            {
+                self.dirty = true;
+                if done {
+                    arrived.push(k.clone());
+                }
+            }
+        }
+        if arrived.is_empty() {
+            return;
+        }
+        let Ok(mut ts) = text::system().lock() else {
+            return;
+        };
+        let mut said = Vec::new();
+        for k in arrived {
+            let Some(r) = self.editors.get_mut(&k).and_then(|e| e.rich_mut()) else {
+                continue;
+            };
+            let top = r.top_line(&mut ts);
+            let band = r.band.max(1);
+            if r.said_top.map(|t| t / band) != Some(top / band) {
+                r.said_top = Some(top);
+                said.push((k, top));
+            }
+        }
+        drop(ts);
+        for (k, top) in said {
+            out.push(self.ev(
+                "viewport",
+                vec![("key", s(&k)), ("top", Value::Integer(top as i64))],
+            ));
+        }
+    }
+
     /// Something of the scrolling moves at the next refresh (a glide, a
     /// spring back).
     fn elastic_moving(&self) -> bool {
+        if self
+            .editors
+            .values()
+            .any(|e| e.rich().is_some_and(|r| r.is_gliding()))
+        {
+            return true;
+        }
         let now = self.clock_ms();
         self.elastic.iter().any(|(k, e)| {
             e.glide.is_some()
