@@ -181,6 +181,27 @@ pub fn set_families(body: Option<String>, mono: Option<String>) -> bool {
     changed
 }
 
+/// How many spaces wide a tab is drawn: a font has no glyph for one (it
+/// was drawn as a box), so a tab is shaped as a space widened by
+/// `tab_letter_spacing`.
+pub const TAB_SPACES: f32 = 4.0;
+
+/// `text` as it is shaped: each tab a space (one byte for one, so every
+/// range into the text still holds), and the ranges of those spaces.
+pub fn text_with_tabs_as_spaces(text: &str) -> (std::borrow::Cow<'_, str>, Vec<std::ops::Range<usize>>) {
+    if !text.contains('\t') {
+        return (std::borrow::Cow::Borrowed(text), Vec::new());
+    }
+    let tabs = text.match_indices('\t').map(|(at, _)| at..at + 1).collect();
+    (std::borrow::Cow::Owned(text.replace('\t', " ")), tabs)
+}
+
+/// The width a tab's space is widened by: the rest of `TAB_SPACES` spaces
+/// of a code font (six tenths of its size), in the builder's units.
+pub fn tab_letter_spacing(size: f32) -> f32 {
+    size * 0.6 * (TAB_SPACES - 1.0)
+}
+
 /// Bumped each time the families change: what an editable text compares
 /// to set its font again.
 pub static FAMILY_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -705,6 +726,8 @@ impl TextSystem {
             align,
             scale: qs,
         };
+        let (shown, tabs) = text_with_tabs_as_spaces(text);
+        let text = shown.as_ref();
         let mut builder = self
             .layout_cx
             .ranged_builder(&mut self.font_cx, text, scale, true);
@@ -726,6 +749,9 @@ impl TextSystem {
                     }
                 }
             }
+        }
+        for range in tabs {
+            builder.push(StyleProperty::LetterSpacing(tab_letter_spacing(font.size)), range);
         }
         for range in emoji_presentation_ranges(text) {
             builder.push(
@@ -855,7 +881,18 @@ pub fn shaped_of(layout: &Layout<Color>, scale: f32) -> Shaped {
 
 #[cfg(test)]
 mod tests {
-    use super::emoji_presentation_ranges;
+    use super::{emoji_presentation_ranges, system, Align, Font};
+
+    #[test]
+    fn a_tab_is_drawn_as_four_spaces_wide_not_a_box() {
+        let mut ts = system().lock().unwrap();
+        let font = Font { family: "mono".to_string(), ..Font::default() };
+        let tabbed = ts.shape("\tx", &font, [0, 0, 0, 255], None, Align::Start, 1.0);
+        let spaced = ts.shape("    x", &font, [0, 0, 0, 255], None, Align::Start, 1.0);
+        let (tw, _) = tabbed.logical_size();
+        let (sw, _) = spaced.logical_size();
+        assert!((tw - sw).abs() < 1.5, "a tab {tw}, four spaces {sw}");
+    }
 
     #[test]
     fn a_character_asked_for_as_emoji_is_sent_to_the_emoji_font() {

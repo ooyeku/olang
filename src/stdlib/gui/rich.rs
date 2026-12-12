@@ -1171,7 +1171,8 @@ impl RichEditor {
         }
         self.built += 1;
         let p = &self.paras[i];
-        let text = &self.buffer[p.start..p.end()];
+        let (shown, tabs) = super::text::text_with_tabs_as_spaces(&self.buffer[p.start..p.end()]);
+        let text = shown.as_ref();
         let mut b = ts
             .layout_cx
             .ranged_builder(&mut ts.font_cx, text, self.scale, true);
@@ -1188,6 +1189,9 @@ impl RichEditor {
                     b.push(prop, sp.start..sp.end);
                 }
             }
+        }
+        for range in tabs {
+            b.push(StyleProperty::LetterSpacing(super::text::tab_letter_spacing(self.font.size)), range);
         }
         let mut l = b.build(text);
         l.break_all_lines(wrap);
