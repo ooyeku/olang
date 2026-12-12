@@ -1191,7 +1191,10 @@ impl RichEditor {
             }
         }
         for range in tabs {
-            b.push(StyleProperty::LetterSpacing(super::text::tab_letter_spacing(self.font.size)), range);
+            b.push(
+                StyleProperty::LetterSpacing(super::text::tab_letter_spacing(self.font.size)),
+                range,
+            );
         }
         let mut l = b.build(text);
         l.break_all_lines(wrap);
@@ -3276,9 +3279,16 @@ mod rebase_tests {
         assert_eq!(ed.scroll_y, 0.0);
         assert!(ed.is_gliding());
         assert_eq!(ed.glide_step(1000.0), Some(false));
-        assert_eq!(ed.glide_step(1000.0 + FIELD_GLIDE_MS as f64 / 2.0), Some(false));
+        assert_eq!(
+            ed.glide_step(1000.0 + FIELD_GLIDE_MS as f64 / 2.0),
+            Some(false)
+        );
         frame(&mut ed, &mut ts);
-        assert!(ed.scroll_y > 0.0 && ed.scroll_y < to, "halfway at {} of {to}", ed.scroll_y);
+        assert!(
+            ed.scroll_y > 0.0 && ed.scroll_y < to,
+            "halfway at {} of {to}",
+            ed.scroll_y
+        );
         assert_eq!(ed.glide_step(1000.0 + FIELD_GLIDE_MS as f64), Some(true));
         frame(&mut ed, &mut ts);
         assert_eq!(ed.scroll_y, to);
@@ -3299,7 +3309,11 @@ mod rebase_tests {
         let _ = ed.glide_step(5000.0);
         let _ = ed.glide_step(5000.0 + FIELD_GLIDE_MS as f64);
         frame(&mut ed, &mut ts);
-        assert!(ed.scroll_y - start <= h * FIELD_GLIDE_MOST_VIEWS + 1.0, "from {start} to {}", ed.scroll_y);
+        assert!(
+            ed.scroll_y - start <= h * FIELD_GLIDE_MOST_VIEWS + 1.0,
+            "from {start} to {}",
+            ed.scroll_y
+        );
         assert!(ed.scroll_y > start);
     }
 }

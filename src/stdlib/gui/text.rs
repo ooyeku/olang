@@ -188,7 +188,9 @@ pub const TAB_SPACES: f32 = 4.0;
 
 /// `text` as it is shaped: each tab a space (one byte for one, so every
 /// range into the text still holds), and the ranges of those spaces.
-pub fn text_with_tabs_as_spaces(text: &str) -> (std::borrow::Cow<'_, str>, Vec<std::ops::Range<usize>>) {
+pub fn text_with_tabs_as_spaces(
+    text: &str,
+) -> (std::borrow::Cow<'_, str>, Vec<std::ops::Range<usize>>) {
     if !text.contains('\t') {
         return (std::borrow::Cow::Borrowed(text), Vec::new());
     }
@@ -751,7 +753,10 @@ impl TextSystem {
             }
         }
         for range in tabs {
-            builder.push(StyleProperty::LetterSpacing(tab_letter_spacing(font.size)), range);
+            builder.push(
+                StyleProperty::LetterSpacing(tab_letter_spacing(font.size)),
+                range,
+            );
         }
         for range in emoji_presentation_ranges(text) {
             builder.push(
@@ -881,12 +886,15 @@ pub fn shaped_of(layout: &Layout<Color>, scale: f32) -> Shaped {
 
 #[cfg(test)]
 mod tests {
-    use super::{emoji_presentation_ranges, system, Align, Font};
+    use super::{Align, Font, emoji_presentation_ranges, system};
 
     #[test]
     fn a_tab_is_drawn_as_four_spaces_wide_not_a_box() {
         let mut ts = system().lock().unwrap();
-        let font = Font { family: "mono".to_string(), ..Font::default() };
+        let font = Font {
+            family: "mono".to_string(),
+            ..Font::default()
+        };
         let tabbed = ts.shape("\tx", &font, [0, 0, 0, 255], None, Align::Start, 1.0);
         let spaced = ts.shape("    x", &font, [0, 0, 0, 255], None, Align::Start, 1.0);
         let (tw, _) = tabbed.logical_size();
