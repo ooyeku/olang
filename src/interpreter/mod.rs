@@ -4145,9 +4145,8 @@ the function it shadows is the usual cause; `olang check` names the parameter",
         match callee {
             Value::Function(ref func) => self.call_user_function(func, arguments),
             Value::Builtin(ref builtin) => {
-                let name = builtin.name.clone();
                 let builtin_functions = self.builtin_functions.clone();
-                BuiltinFunctions::call(&builtin_functions, &name, arguments, self)
+                BuiltinFunctions::call(&builtin_functions, &builtin.name, arguments, self)
             }
             // Applying a tuple-variant constructor builds the enum value
             Value::EnumConstructor(ref constructor) => {

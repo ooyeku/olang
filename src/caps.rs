@@ -1100,7 +1100,9 @@ pub fn required(full_name: &str) -> Option<CapUse> {
     // policies cannot drift (they did: the expansion denylist missed the
     // `ods` file I/O and `dates.now` for two releases). Reasoning behind
     // individual rows is documented there.
-    crate::effects::classify(full_name).cap
+    // Only the capability: `classify` would work out the record/replay
+    // half too, and this runs on every builtin call.
+    crate::effects::cap_of(full_name)
 }
 
 /// Render a `--trace-caps` report from the set of capabilities a run

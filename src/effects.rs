@@ -59,7 +59,7 @@ pub fn classify(full_name: &str) -> Effects {
 /// the table `caps::required` re-exports; see the comments there for the
 /// reasoning behind individual classifications (why `os.exit` is `proc`,
 /// why `os.chdir` is a write, why `ods.next_chunk` is ungated).
-fn cap_of(full_name: &str) -> Option<CapUse> {
+pub(crate) fn cap_of(full_name: &str) -> Option<CapUse> {
     if let Some(f) = full_name.strip_prefix("fs.") {
         if fs_pure(f) {
             return None;
