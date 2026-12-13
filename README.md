@@ -115,7 +115,7 @@ a one-word change: `map` becomes `par_map`.
 
 ## Installation
 
-The current release is olang 1.0.0. It is built, tested and supported
+The current release is olang 1.1.2. It is built, tested and supported
 on macOS; the installer also runs on Linux and Windows, where olang is
 an unsupported preview.
 

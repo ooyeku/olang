@@ -340,6 +340,10 @@ number means exactly this:
 
 - **Patch** (`1.0.0 → 1.0.1`) — bug fixes only. No new surface, no changed
   behavior for a program that was relying on documented behavior.
+  1.1.2 is the one exception so far: it added surface (Rust extensions
+  and `olang ext`, `olang test --jobs`, a styled field's `glide`) and
+  changed nothing a 1.1.1 program relied on
+  ([roadmap](roadmap.md#releases)).
 - **Minor** (`1.0 → 1.1`) — additive. New functions, new modules, new
   syntax that does not change how any existing program parses or runs.
   Everything in [the commitment](#the-10-commitment) still holds.

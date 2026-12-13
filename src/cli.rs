@@ -415,8 +415,8 @@ enum Commands {
         #[arg(long, value_name = "N")]
         seeds: Option<u64>,
         /// List every test block as it runs, passing or not, with what the
-        /// files print as they print it (by default only failures show,
-        /// each with its file's output)
+        /// files print as they print it (by default only failures are
+        /// listed, and a file's prints show when it ends)
         #[arg(short, long)]
         verbose: bool,
         /// How many test files run at once, each in a process of its own
