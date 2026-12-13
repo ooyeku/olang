@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- **Loops and tuple-returning functions run natively on x86-64.** A
+  hot loop entered mid-function whose state comes back as several
+  values (n-body's `simulate`, k-means), and a function returning a
+  tuple, failed to compile on x86-64 ("Too many return values to fit
+  in registers") and stayed on the bytecode VM for the whole run.
+  Values past what the platform returns in registers now come back
+  through a buffer the caller passes; the rest still return in
+  registers. On x86-64 Linux, n-body runs in 1.7 s instead of 16.7 s
+  and k-means in 0.44 s instead of 1.15 s. On aarch64 nothing changes
+  up to eight values; a loop with more now compiles too.
+
 ## [1.1.2] - 2026-12-12
 
 ### Added

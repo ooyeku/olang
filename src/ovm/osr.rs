@@ -43,8 +43,9 @@ pub struct OsrRegion {
     pub live_out: Vec<Register>,
 }
 
-/// The raw entry marshals at most 16 arguments; tuple returns carry at
-/// most `MAX_TUPLE` (8) elements. Loop state beyond that stays on the VM.
+/// The raw entry marshals at most `MAX_PARAMS` arguments; tuple returns
+/// carry at most `MAX_TUPLE` elements (past what the return registers
+/// hold, through memory). Loop state beyond that stays on the VM.
 const MAX_LIVE_IN: usize = crate::ovm::jit::MAX_PARAMS;
 const MAX_LIVE_OUT: usize = crate::ovm::jit::MAX_TUPLE;
 

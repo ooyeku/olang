@@ -42,3 +42,4 @@ mod values_in_place_test;
 mod verify_tiers_test;
 mod vm_carry_test;
 mod warm_start_test;
+mod wide_returns_test;

@@ -3234,21 +3234,12 @@ impl JitCache {
         let mut clif_ids = Vec::with_capacity(plans.len());
         let mut clif_sigs = Vec::with_capacity(plans.len());
         for (plan, inf) in plans.iter().zip(&inferences) {
-            let mut sig = module.make_signature();
-            for k in &plan.param_kinds {
-                sig.params.push(AbiParam::new(k.clif_type()));
-            }
-            sig.params.push(AbiParam::new(types::I64));
-            sig.params.push(AbiParam::new(types::I64));
-            match &inf.ret_tuple {
-                Some(tk) => {
-                    for k in tk {
-                        sig.returns.push(AbiParam::new(k.clif_type()));
-                    }
-                }
-                None => sig.returns.push(AbiParam::new(inf.ret_kind.clif_type())),
-            }
-            sig.returns.push(AbiParam::new(types::I64));
+            let sig = member_signature(
+                module,
+                &plan.param_kinds,
+                inf.ret_kind,
+                inf.ret_tuple.as_deref(),
+            );
             let name = format!("olang_jit_{}_g{}", plan.func_id.index(), seq);
             let id = module.declare_function(&name, Linkage::Local, &sig).ok()?;
             clif_ids.push(id);
@@ -3299,24 +3290,12 @@ impl JitCache {
             plans.iter().zip(&inferences).zip(&clif_ids).enumerate()
         {
             let mut ctx = module.make_context();
-            ctx.func.signature = {
-                let mut sig = module.make_signature();
-                for k in &plan.param_kinds {
-                    sig.params.push(AbiParam::new(k.clif_type()));
-                }
-                sig.params.push(AbiParam::new(types::I64));
-                sig.params.push(AbiParam::new(types::I64));
-                match &inf.ret_tuple {
-                    Some(tk) => {
-                        for k in tk {
-                            sig.returns.push(AbiParam::new(k.clif_type()));
-                        }
-                    }
-                    None => sig.returns.push(AbiParam::new(inf.ret_kind.clif_type())),
-                }
-                sig.returns.push(AbiParam::new(types::I64));
-                sig
-            };
+            ctx.func.signature = member_signature(
+                module,
+                &plan.param_kinds,
+                inf.ret_kind,
+                inf.ret_tuple.as_deref(),
+            );
             {
                 let mut builder = FunctionBuilder::new(&mut ctx.func, &mut fbc);
                 if translate_body(
@@ -3460,6 +3439,11 @@ impl JitCache {
                 }
                 call_args.push(depth);
                 call_args.push(ctx_ptr);
+                // a tuple too wide for the return registers is written
+                // straight into `out`, in the slots stored below
+                if inf.ret_tuple.as_deref().is_some_and(tuple_in_memory) {
+                    call_args.push(out_ptr);
+                }
 
                 let inner_ref = module.declare_func_in_func(*clif_id, builder.func);
                 let call = builder.ins().call(inner_ref, &call_args);
@@ -3977,6 +3961,68 @@ const K_MAP: u16 = 512;
 /// tuple_base + r * MAX_TUPLE + i, so the cost of the headroom is
 /// Cranelift variable space, not runtime work.
 pub(crate) const MAX_TUPLE: usize = 24;
+
+/// How many integer and float values the host's calling convention
+/// returns in registers. Cranelift refuses a signature that returns
+/// more ("Too many return values to fit in registers"), so a tuple that
+/// would not fit comes back through memory (`tuple_in_memory`). x86-64
+/// System V returns two of each (rax, rdx; xmm0, xmm1), Windows x64 one
+/// float, aarch64 eight of each. Elsewhere every tuple goes through
+/// memory.
+const RETURN_REGS: (usize, usize) = if cfg!(target_arch = "aarch64") {
+    (8, 8)
+} else if cfg!(all(target_arch = "x86_64", windows)) {
+    (2, 1)
+} else if cfg!(target_arch = "x86_64") {
+    (2, 2)
+} else {
+    (1, 0)
+};
+
+/// Whether a function returning the tuple `tk` returns it through a
+/// buffer its caller passes (one more i64 parameter, after ctx), with
+/// only the status word in a register. Otherwise the elements and the
+/// status are the function's return values. Each element takes an
+/// 8-byte slot, element i at offset 8 * i: the layout of the entry
+/// wrapper's `out`, so a wrapper hands `out` straight through.
+///
+/// A pure function of the kinds, so every call site, wherever it is
+/// compiled, agrees with the callee's signature.
+fn tuple_in_memory(tk: &[Kind]) -> bool {
+    let (int_regs, float_regs) = RETURN_REGS;
+    let floats = tk.iter().filter(|k| matches!(k, Kind::Float)).count();
+    // the status word is one more integer
+    let ints = tk.len() - floats + 1;
+    ints > int_regs || floats > float_regs
+}
+
+/// The signature of a compiled function: its parameters, depth and ctx,
+/// then the return buffer when its tuple comes back through memory;
+/// its value (or its tuple's elements in registers) and the status.
+fn member_signature(
+    module: &JITModule,
+    param_kinds: &[Kind],
+    ret_kind: Kind,
+    ret_tuple: Option<&[Kind]>,
+) -> cranelift_codegen::ir::Signature {
+    let mut sig = module.make_signature();
+    for k in param_kinds {
+        sig.params.push(AbiParam::new(k.clif_type()));
+    }
+    sig.params.push(AbiParam::new(types::I64));
+    sig.params.push(AbiParam::new(types::I64));
+    match ret_tuple {
+        Some(tk) if tuple_in_memory(tk) => sig.params.push(AbiParam::new(types::I64)),
+        Some(tk) => {
+            for k in tk {
+                sig.returns.push(AbiParam::new(k.clif_type()));
+            }
+        }
+        None => sig.returns.push(AbiParam::new(ret_kind.clif_type())),
+    }
+    sig.returns.push(AbiParam::new(types::I64));
+    sig
+}
 const K_NUM: u16 = K_INT | K_FLOAT;
 const K_ANY: u16 =
     K_INT | K_BOOL | K_UNIT | K_FLOAT | K_STRUCT | K_LIST | K_TUPLE | K_STR | K_RESULT | K_MAP;
@@ -6621,6 +6667,13 @@ fn translate_body(
 
     builder.switch_to_block(entry_block);
     let params: Vec<ClifValue> = builder.block_params(entry_block).to_vec();
+    // The caller's buffer for a tuple too wide for the return registers
+    // (after depth and ctx; `member_signature`).
+    let ret_area = inference
+        .ret_tuple
+        .as_deref()
+        .is_some_and(tuple_in_memory)
+        .then(|| params[param_count + 2]);
     for (i, p) in params.iter().take(param_count).enumerate() {
         r#gen.write(builder, i as u32, *p);
     }
@@ -8304,6 +8357,22 @@ fn translate_body(
                 }
                 call_args.push(new_depth);
                 call_args.push(builder.use_var(ctx_var));
+                // a tuple too wide for the return registers comes back
+                // in a slot of this frame
+                let ret_slot = match &callee_tuple {
+                    Some(tk) if tuple_in_memory(tk) => {
+                        let slot = builder.create_sized_stack_slot(
+                            cranelift_codegen::ir::StackSlotData::new(
+                                cranelift_codegen::ir::StackSlotKind::ExplicitSlot,
+                                (tk.len() * 8) as u32,
+                                3,
+                            ),
+                        );
+                        call_args.push(builder.ins().stack_addr(ptr_ty, slot, 0));
+                        Some(slot)
+                    }
+                    _ => None,
+                };
                 let callee_ref = module.declare_func_in_func(callee_clif, builder.func);
                 let call = builder.ins().call(callee_ref, &call_args);
                 let results = builder.inst_results(call).to_vec();
@@ -8317,8 +8386,17 @@ fn translate_body(
                 match &callee_tuple {
                     Some(tk) => {
                         if inference.tuples.contains_key(&dst.0) {
-                            for (i, v) in values.iter().take(tk.len()).enumerate() {
-                                builder.def_var(tuple_var(dst.0, i), *v);
+                            for (i, k) in tk.iter().enumerate() {
+                                let v = match ret_slot {
+                                    Some(slot) => builder.ins().stack_load(
+                                        ptr_ty,
+                                        k.clif_type(),
+                                        slot,
+                                        (i * 8) as i32,
+                                    ),
+                                    None => values[i],
+                                };
+                                builder.def_var(tuple_var(dst.0, i), v);
                             }
                         }
                     }
@@ -8371,6 +8449,14 @@ fn translate_body(
                     let mut vals: Vec<ClifValue> = (0..tk.len())
                         .map(|i| builder.use_var(tuple_var(reg.0, i)))
                         .collect();
+                    if let Some(area) = ret_area {
+                        // into the caller's buffer, element i at 8 * i
+                        for (i, v) in vals.drain(..).enumerate() {
+                            builder
+                                .ins()
+                                .store(MemFlagsData::trusted(), v, area, (i * 8) as i32);
+                        }
+                    }
                     vals.push(builder.ins().iconst(types::I64, STATUS_OK));
                     builder.ins().return_(&vals);
                 } else {
@@ -8392,6 +8478,8 @@ fn translate_body(
     builder.switch_to_block(deopt_block);
     let mut vals: Vec<ClifValue> = Vec::new();
     match &inference.ret_tuple {
+        // the caller reads nothing back from its buffer after a deopt
+        Some(_) if ret_area.is_some() => {}
         Some(tk) => {
             for k in tk {
                 vals.push(match k {
