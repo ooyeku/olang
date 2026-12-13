@@ -97,6 +97,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   `use core.search {}` then `use face.search {}` bound one `search`,
   the later winning, with nothing said.
 
+### Security
+
+- **A notebook app takes changes only from the page it served.** The app
+  `olang notebook app` writes makes a random token each time it starts
+  and puts it in the page; `nb.set` and `nb.param` refuse a change that
+  does not carry it. Before, another program on the same machine could
+  post to the app's port and set its values. The page is sent with
+  `Cache-Control: no-store`. Write the app again to get the change.
+
 ## [1.1.1] - 2026-12-03
 
 ### Fixed
