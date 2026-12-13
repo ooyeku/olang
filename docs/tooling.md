@@ -244,13 +244,14 @@ passes it: `testing.snapshot(name, value, { update: true })`. It is
 for the long HTML and SVG strings a test would otherwise inline; commit
 the directory.
 
-The report shows what failed and little else. A passing file says
-nothing. What a file prints while it runs (`print`, logs, stderr) is
-held, and shown only when one of its blocks fails or the file itself
-does, under its failures. Each failure names the file, the block and
-the message; the run ends with every failure again, one a line, and a
-line of totals, so they are on screen when it ends. A run where
-everything passes prints the totals line alone:
+The report shows what failed and little else: a passing block is not
+listed. What a file prints while it runs (`print`, logs, stderr) is
+held until the file ends, then shown as printed when the file passes,
+or under its failures when one of its blocks fails or the file itself
+does. Each failure names the file, the block and the message; the run
+ends with every failure again, one a line, and a line of totals, so
+they are on screen when it ends. A run where everything passes and
+nothing prints is the totals line alone:
 
 ```text
   ✗ tests/math_test.ol: deliberately red

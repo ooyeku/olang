@@ -42,6 +42,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   `olang` command, and `src/main.rs` is one call to it. A program that
   embeds olang can now ship its own `olang` with modules added
   (`olang::ext::install`, then `olang::cli::main()`).
+- **`olang test` runs files at once, and its report is the failures.**
+  Each test file runs in a process of its own, two for every three cores
+  by default (`--jobs N`, `-j N`; `--jobs 1` runs them one after another
+  in one process), the slowest files from the last run first. A passing
+  block is no longer listed: each failure names its file and block, the
+  run ends with every failure again above the totals, and a terminal
+  shows a live line while files run. What a file prints is held until
+  it ends, then shown as printed when it passes and under its failures
+  when it does not. `--verbose` (`-v`) lists every block as it runs, as
+  before.
 
 ### Fixed
 

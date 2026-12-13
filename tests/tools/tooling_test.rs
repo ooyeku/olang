@@ -77,10 +77,11 @@ test "runs after a failure" {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Quiet by default: a passing run is its totals line, and what a file
-/// prints shows only under that file's failures.
+/// Quiet by default: a passing block is not listed. What a passing file
+/// prints shows as printed (the 1.x promise), a failing file's under its
+/// failures.
 #[test]
-fn test_runner_holds_output_and_shows_it_only_under_failures() {
+fn test_runner_holds_output_and_shows_a_passing_files_as_printed() {
     let dir = fixture_dir("held_output");
     std::fs::write(
         dir.join("green_test.ol"),
@@ -108,12 +109,12 @@ fn test_runner_holds_output_and_shows_it_only_under_failures() {
         assert!(stdout.contains("red says hello"), "jobs {jobs}: {stdout}");
         assert!(stdout.contains("red logs"), "jobs {jobs}: {stdout}");
         assert!(
-            !stdout.contains("green says hello") && !stderr.contains("green says hello"),
-            "a passing file's output is hidden (jobs {jobs}): {stdout}{stderr}"
+            stdout.contains("green says hello") && !stdout.contains("output of green_test.ol"),
+            "a passing file's output is shown as printed (jobs {jobs}): {stdout}{stderr}"
         );
         assert!(
-            !stdout.contains("green logs") && !stderr.contains("green logs"),
-            "jobs {jobs}: {stdout}{stderr}"
+            !stdout.contains("✓ fine"),
+            "a passing block is not listed (jobs {jobs}): {stdout}"
         );
         assert!(
             stdout.contains("1 passed, 1 failed  (2 test files"),
@@ -145,13 +146,18 @@ fn test_runner_holds_output_and_shows_it_only_under_failures() {
     }
 
     std::fs::remove_file(dir.join("red_test.ol")).unwrap();
+    std::fs::write(
+        dir.join("green_test.ol"),
+        "test \"fine\" { assert_true(true) }\n",
+    )
+    .unwrap();
     let out = olang().arg("test").arg(&dir).output().expect("run");
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(out.status.success(), "{stdout}");
     assert_eq!(
         stdout.trim_end().lines().count(),
         1,
-        "the totals alone: {stdout}"
+        "a run that passes and prints nothing is the totals alone: {stdout}"
     );
     assert!(stdout.contains("1 passed, 0 failed"), "{stdout}");
     let _ = std::fs::remove_dir_all(&dir);

@@ -8,8 +8,9 @@
 //! red test doesn't hide the rest. Files inside a package get the package's
 //! dependency map, so `use` resolves the same way it does when running.
 //!
-//! The report is quiet by default: a passing file says nothing, and what a
-//! file prints while it runs is held and shown only under its failures.
+//! The report is quiet by default: a passing block is not listed, and what
+//! a file prints while it runs is held until the file ends, then shown as
+//! printed when it passes and under its failures when it does not.
 //! The run ends with every failed test again and one line of totals.
 //! `--verbose` lists every block as it runs, with the program's output as
 //! it comes.
@@ -592,15 +593,25 @@ impl<'a> Human<'a> {
             self.said_any = true;
         }
 
+        // Quiet, what a file prints is still the program's (the 1.x
+        // promise): a file that passes shows it as printed, one that fails
+        // shows it under its failures.
         let failed = run.error.is_some() || run.outcomes.iter().any(|o| o.error.is_some());
         if !self.verbose
-            && failed
             && let Some(out) = output
         {
-            println!("  {}", format!("output of {}:", name).dimmed());
-            for line in out.lines() {
-                println!("    {}", line);
+            if failed {
+                println!("  {}", format!("output of {}:", name).dimmed());
+                for line in out.lines() {
+                    println!("    {}", line);
+                }
+            } else {
+                print!("{}", out);
+                if !out.ends_with('\n') {
+                    println!();
+                }
             }
+            self.said_any = true;
         }
     }
 
