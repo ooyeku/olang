@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.1.3] - 2026-12-13
+
 ### Fixed
 
 - **Loops and tuple-returning functions run natively on x86-64.** A
@@ -11838,7 +11840,8 @@ opt-in bytecode tier (`--ovm-tier`) is now honest, tested, and fast.
 - `crypto.decrypt_aes` accepts the output of `crypto.encrypt_aes` directly
   (the embedded nonce is parsed rather than requiring manual hex slicing).
 
-[Unreleased]: https://github.com/ooyeku/olang/compare/v1.1.2...HEAD
+[Unreleased]: https://github.com/ooyeku/olang/compare/v1.1.3...HEAD
+[1.1.3]: https://github.com/ooyeku/olang/compare/v1.1.2...v1.1.3
 [1.1.2]: https://github.com/ooyeku/olang/compare/v1.1.1...v1.1.2
 [1.1.1]: https://github.com/ooyeku/olang/compare/v1.1.0...v1.1.1
 [1.0.3]: https://github.com/ooyeku/olang/compare/v1.0.2...v1.0.3
