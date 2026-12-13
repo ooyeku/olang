@@ -53,7 +53,7 @@ impl ExtObject for Image {
 const MAX_SIDE: i64 = 1 << 16;
 
 fn side(name: &str, v: i64) -> Result<u32, Raise> {
-    if v < 1 || v > MAX_SIDE {
+    if !(1..=MAX_SIDE).contains(&v) {
         return Err(Raise::new(format!(
             "{name} must be 1 to {MAX_SIDE}, got {v}"
         )));
