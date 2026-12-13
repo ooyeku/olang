@@ -69,11 +69,19 @@ assert 'im = { version = "15.1", features = ["serde"] }' in t and 'im = { path =
 t = t.replace('im = { version = "15.1", features = ["serde"] }', f'im = {{ package = "olangc-im", version = "={ver}", path = "vendor/im", features = ["serde"] }}', 1)
 t = t.replace('im = { path = "vendor/im" }\n', '', 1)
 t = re.sub(r'^description = .*$', 'description = "olang is a general-purpose programming language with a large standard library. Installs the `olang` command."', t, count=1, flags=re.M)
-t = t.replace('repository = "https://github.com/ooyeku/olang"', 'repository = "https://github.com/ooyeku/olang"\nhomepage = "https://olang.dev"\ndocumentation = "https://olang.dev/book/"\ninclude = ["src/**/*", "build.rs", "grammar.pest", "README.md", "LICENSE", "Cargo.toml"]', 1)
+t = t.replace('repository = "https://github.com/ooyeku/olang"', 'repository = "https://github.com/ooyeku/olang"\nhomepage = "https://olang.dev"\ndocumentation = "https://olang.dev/book/"\ninclude = ["src/**/*", "build.rs", "build_target_dir.rs", "grammar.pest", "README.md", "LICENSE", "Cargo.toml"]', 1)
 t = t.replace('olang-ods = { path = "olang-ods",', f'olang-ods = {{ package = "olangc-ods", version = "={ver}", path = "olang-ods",', 1)
 assert 'olang-ext = { path = "olang-ext", version = "' in t
 t = re.sub(r'olang-ext = \{ path = "olang-ext", version = "[^"]+" \}', f'olang-ext = {{ version = "={ver}", path = "olang-ext" }}', t, count=1)
 # the binary and the library keep their names
 t = t.replace("\n[features]", '\n[lib]\nname = "olang"\npath = "src/lib.rs"\n\n[[bin]]\nname = "olang"\npath = "src/main.rs"\n\n[features]', 1)
 m.write_text(t)
+
+# build.rs includes xtask's target_dir.rs, and cargo leaves xtask (a
+# package of its own) out of olangc's: the file goes beside build.rs
+shutil.copy(out/"xtask/src/target_dir.rs", out/"build_target_dir.rs")
+b = out/"build.rs"
+t = b.read_text()
+assert 'include!("xtask/src/target_dir.rs");' in t
+b.write_text(t.replace('include!("xtask/src/target_dir.rs");', 'include!("build_target_dir.rs");', 1))
 print(ver)
