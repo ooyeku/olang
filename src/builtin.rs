@@ -1343,6 +1343,20 @@ impl BuiltinFunctions {
                 .map_err(|message| InterpreterError::RuntimeError { message });
         }
 
+        Self::call_unprefixed(builtins, name, arguments, interpreter)
+    }
+
+    /// The builtins without a module prefix (`len`, `map_set`, `fold`, ...),
+    /// by name: the last step of `call`, after its gates and the modules.
+    /// Calling one here skips those gates, so it is for a caller that has
+    /// already settled them for a name with no capability and nothing to
+    /// record.
+    pub fn call_unprefixed(
+        builtins: &BuiltinFunctions,
+        name: &str,
+        arguments: Vec<Value>,
+        interpreter: &mut crate::interpreter::Interpreter,
+    ) -> Result<Value, InterpreterError> {
         match name {
             // The bare assertion forms. The grammar rewrites
             // `assert_eq(...)` to a dedicated statement everywhere a
